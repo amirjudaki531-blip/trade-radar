@@ -51,9 +51,9 @@ export class RadarChart {
     // price lines
     this.priceLines.forEach((pl) => this.candles.removePriceLine(pl));
     this.priceLines = [];
-    const addLine = (price, color, title, style = 0, width = 1) =>
-      this.priceLines.push(this.candles.createPriceLine({ price, color, lineWidth: width, lineStyle: style, axisLabelVisible: true, title }));
-    if (show.sr && levels) for (const l of levels) addLine(l.p, "rgba(141,155,178,.55)", "", 2, 1);
+    const addLine = (price, color, title, style = 0, width = 1, label = true) =>
+      this.priceLines.push(this.candles.createPriceLine({ price, color, lineWidth: width, lineStyle: style, axisLabelVisible: label, title }));
+    if (show.sr && levels) for (const l of (this.compact ? levels.slice(0, 5) : levels)) addLine(l.p, "rgba(141,155,178,.5)", "", 2, 1, !this.compact);
     // zones
     const first = bars.length ? bars[0].time : 0;
     const z = [];

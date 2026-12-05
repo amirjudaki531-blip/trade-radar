@@ -326,3 +326,4 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--su
 .lv.rows .wide{display:block}
 .lv.rows .wide .zr{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .onboard ol{list-style-type:persian}
+.lv.rows .v{font-size:13.5px;white-space:normal;text-align:left;overflow:visible}
