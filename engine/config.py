@@ -35,11 +35,33 @@ STORE_M15 = 150
 STORE_D1 = 200
 
 # Setup lifetime (hours) for the pending limit order and max holding after fill
-EXPIRY_HOURS = {"intraday": 24, "swing": 72}
-MAX_HOLD_HOURS = {"intraday": 48, "swing": 168}
+# v2: unfilled limits auto-expire (intraday 24h, swing 72h); scalp 4h; Iranian daily 120h
+# (5 calendar days, because the Iranian market is shut on Friday and half-day Thursday)
+EXPIRY_HOURS = {"intraday": 24, "swing": 72, "scalp": 4, "daily": 120}
+MAX_HOLD_HOURS = {"intraday": 48, "swing": 168, "scalp": 8, "daily": 480}
 
 FUNDING_CROWDED = 0.0003   # 0.03% per 8h
 FNG_EXTREME_GREED = 80
 FNG_EXTREME_FEAR = 20
 
 USER_AGENT = "TradeRadar/1.0 (+https://github.com/amirjudaki531-blip/trade-radar)"
+
+# ------------------------------------------------------------------ v2: Iranian market (tgju.org)
+# Prices are stored in TOMAN (rial / 10). Daily OHLC only (tgju has no public intraday history).
+IRAN = {
+    "IR_GERAM18": {"name": "طلای ۱۸ عیار (گرم)", "key": "geram18", "analyze": True},
+    "IR_SEKEE": {"name": "سکه امامی", "key": "sekee", "analyze": True},
+    "IR_MESGHAL": {"name": "مثقال طلا", "key": "mesghal", "analyze": True},
+    "IR_USD": {"name": "دلار آزاد", "key": "price_dollar_rl", "analyze": True},
+}
+IRAN_EXTRA = {  # quotes used for valuation only
+    "geram24": "طلای ۲۴ عیار", "sekeb": "سکه بهار آزادی", "nim": "نیم سکه", "rob": "ربع سکه", "gerami": "سکه گرمی",
+    "ons": "انس جهانی (دلار)",
+}
+TROY_OZ_G = 31.1035
+COIN_GOLD_G = {"sekee": 8.133 * 0.9, "sekeb": 8.133 * 0.9, "nim": 4.0665 * 0.9, "rob": 2.03225 * 0.9,
+               "gerami": 1.0 * 0.9}
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/124.0 Safari/537.36")
+# News lockout for forex/gold setups around high-impact events (minutes)
+NEWS_LOCK_MIN = 30

@@ -137,10 +137,29 @@ def dxy_candles():
 
 
 # ------------------------------------------------------------- derivatives data
+LS_CROWDED_LONG = 2.5     # accounts long / short (retail-heavy, so the neutral level is above 1)
+LS_CROWDED_SHORT = 0.9
+OI_RISING = 0.03
+
+
+def squeeze_flag(d: dict) -> str | None:
+    """'longsqueeze' = crowded longs while open interest builds (risk of a flush down);
+    'shortsqueeze' = crowded shorts (low L/S or negative funding) while OI builds (risk of a spike up)."""
+    oi, ls, f = d.get("oi_change_24h"), d.get("ls_ratio"), d.get("funding")
+    if oi is None or oi < OI_RISING:
+        return None
+    if ls is not None and ls >= LS_CROWDED_LONG and (d.get("ls_change_24h") or 0) >= 0:
+        return "longsqueeze"
+    if (ls is not None and ls <= LS_CROWDED_SHORT) or (f is not None and f <= -0.0001):
+        return "shortsqueeze"
+    return None
+
+
 def crypto_derivatives(symbol: str) -> dict:
     """Funding rate and 24h open-interest change. Missing fields are None."""
     base = CRYPTO[symbol]["base"]
-    out = {"funding": None, "oi_change_24h": None, "oi_usd": None, "source": None}
+    out = {"funding": None, "oi_change_24h": None, "oi_usd": None, "source": None, "ls_ratio": None,
+           "ls_change_24h": None, "squeeze": None}
     fr = get_json("https://www.okx.com/api/v5/public/funding-rate", {"instId": f"{base}-USDT-SWAP"})
     if fr and fr.get("code") == "0" and fr.get("data"):
         out["funding"] = float(fr["data"][0]["fundingRate"])
@@ -153,6 +172,16 @@ def crypto_derivatives(symbol: str) -> dict:
         out["oi_usd"] = now
         out["oi_change_24h"] = (now - prev) / prev if prev else None
         out["source"] = "okx"
+    # v2: long/short account ratio (OKX contracts) and a simple squeeze flag
+    ls = get_json("https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio",
+                  {"ccy": base, "period": "1H"})
+    out["ls_ratio"] = out["ls_change_24h"] = None
+    if ls and ls.get("code") == "0" and ls.get("data"):
+        rows = ls["data"]  # newest first: [ts, ratio]
+        out["ls_ratio"] = float(rows[0][1])
+        if len(rows) > 24 and float(rows[24][1]):
+            out["ls_change_24h"] = float(rows[0][1]) / float(rows[24][1]) - 1
+    out["squeeze"] = squeeze_flag(out)
     if out["funding"] is None:  # Bybit fallback (blocked from some regions)
         by = get_json("https://api.bybit.com/v5/market/tickers", {"category": "linear", "symbol": symbol})
         try:

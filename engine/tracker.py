@@ -17,7 +17,7 @@ def simulate(sig: dict, df: pd.DataFrame, now_ts: int, max_hold_h: int) -> dict:
     risk = abs(entry - sl)
     rr1, rr2 = abs(tp1 - entry) / risk, abs(tp2 - entry) / risk
     out = {"status": "pending", "filled_at": None, "tp1_at": None, "closed_at": None, "result_r": None}
-    bars = df[df["time"] >= sig["created_ts"]]
+    bars = df[df["time"] >= (sig.get("sim_from_ts") or sig["created_ts"])]
     filled = tp1_hit = False
     fill_ts = None
     for t, h, l, c in zip(bars["time"], bars["high"], bars["low"], bars["close"]):

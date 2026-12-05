@@ -13,10 +13,13 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from . import sources as src
+from . import iran
+from . import alerts
 from .analysis import analyze_tf, closed_only, sr_levels, build_setup, price_decimals, TF_FA
-from .config import (CRYPTO, FOREX, MIN_SCORE, NEAR_MIN_SCORE, MIN_RR, NEAR_MIN_RR, STORE_H1, STORE_H4,
+from .config import (CRYPTO, FOREX, IRAN, MIN_SCORE, NEAR_MIN_SCORE, MIN_RR, NEAR_MIN_RR, STORE_H1, STORE_H4,
                      STORE_M15, STORE_D1, EXPIRY_HOURS, MAX_HOLD_HOURS, TEHRAN_TZ)
-from .scoring import fundamental
+from .scoring import fundamental, news_lockouts
+from .ta import zones as zn
 from .ta.zones import asian_range
 from .tracker import simulate, journal, OPEN
 from . import review as rv
@@ -192,7 +195,8 @@ def analyze_symbol(symbol, kind, ctx, now_ts, fx_closed):
     if stale:
         summary["note"] = "بازار فارکس/طلا بسته است (تعطیلی آخر هفته) — ستاپی صادر نشد"
         return summary, cands, chart
-    for style in ("intraday", "swing"):
+    styles = ("intraday", "swing", "scalp") if "15m" in tfs else ("intraday", "swing")
+    for style in styles:
         for direction in ("long", "short"):
             try:
                 s = build_setup(symbol, kind, tfs, direction, style, levels, price, now_ts, asian)
@@ -211,8 +215,224 @@ def analyze_symbol(symbol, kind, ctx, now_ts, fx_closed):
             s["created_ts"], s["expires_ts"] = now_ts, exp
             s["created_at"], s["expires_at"] = teh(now_ts), teh(exp)
             s["name"] = meta["name"]
+            s["news_lock"] = news_lockouts(s, ctx.get("calendar"), now_ts, exp)
+            if s["news_lock"]["locked_now"]:
+                s["news_warning"].insert(0, "🔒 قفل خبری: کمتر از ۳۰ دقیقه تا/از خبر پراهمیت — ورود ممنوع تا پایان پنجره")
             cands.append(s)
     return summary, cands, chart
+
+
+# ------------------------------------------------------------------ v2: Iranian market
+IRAN_HIST_KEYS = ("geram18", "sekee", "mesghal", "price_dollar_rl", "ons")
+
+
+def iran_sim_from(now_ts: int) -> int:
+    """Daily bars: a setup created before the ~10:00 Tehran open is tracked from today's bar,
+    otherwise from tomorrow's bar (the part of today's range before creation is never counted)."""
+    t = datetime.fromtimestamp(now_ts, timezone.utc).astimezone(TEH)
+    day0 = t.replace(hour=0, minute=0, second=0, microsecond=0)
+    return int((day0 if t.hour < 10 else day0 + timedelta(days=1)).timestamp())
+
+
+def iran_levels(tfs: dict, tol: float) -> list[dict]:
+    pts = []
+    for tf, w, n in (("1d", 2.0, 40), ("1w", 3.0, 30)):
+        t = tfs.get(tf)
+        if t:
+            pts += [(s["price"], w) for s in t["swings"][-n:]]
+    return [c for c in zn.cluster_levels(pts, tol) if c["strength"] >= 2.0]
+
+
+def analyze_iran(ctx: dict, now_ts: int, summaries: list[dict]) -> tuple[dict, list[dict], list[dict], dict]:
+    """Returns (report_section, summaries, candidates, charts)."""
+    ms = iran.market_state(now_ts)
+    q, qsrc = iran.live_quotes()
+    hist = {}
+    for key in IRAN_HIST_KEYS:
+        try:
+            hist[key] = iran.history(key)
+        except Exception as e:  # noqa: BLE001
+            log.warning("iran history %s failed %r", key, e)
+            hist[key] = None
+        time.sleep(0.3)
+    q = q or {}
+    notes = ["تحلیل بازار ایران فقط بر پایه کندل روزانه و هفتگی است؛ داده درون‌روزی عمومی در دسترس نیست.",
+             "ساعات تقریبی بازار: شنبه تا چهارشنبه ۱۰:۰۰ تا ۲۰:۰۰، پنجشنبه تا حدود ۱۴:۰۰، جمعه تعطیل (تعطیلات رسمی لحاظ نشده)."]
+    if not q:
+        notes.insert(0, "قیمت لحظه‌ای tgju در دسترس نبود؛ آخرین قیمت پایانی روزانه استفاده شد.")
+
+    def last_close(key):
+        df = hist.get(key)
+        return float(df["close"].iloc[-1]) if df is not None and len(df) else None
+
+    usd = (q.get("price_dollar_rl") or {}).get("price") or last_close("price_dollar_rl")
+    ons = (q.get("ons") or {}).get("price") or last_close("ons")
+
+    quotes, qmeta = [], {}
+    names = {**{m["key"]: m["name"] for m in IRAN.values()}, **iran.IRAN_EXTRA}
+    for key, name in names.items():
+        lv = q.get(key)
+        if not lv:
+            continue
+        age = now_ts - lv["ts"] if lv.get("ts") else None
+        stale = age is not None and ((ms["open"] and age > iran.STALE_OPEN_SEC) or age > 4 * 86400)
+        quotes.append({"key": key, "name": name, "price": lv["price"], "change_pct": lv["change_pct"],
+                       "change": lv.get("change"), "high": lv["high"], "low": lv["low"], "ts": lv.get("ts"),
+                       "time_tehran": lv.get("ts_text"), "age_s": age, "stale": bool(stale),
+                       "unit": "USD" if key == "ons" else "تومان"})
+        sym = next((s for s, m in IRAN.items() if m["key"] == key), None)
+        if sym:
+            qmeta[sym] = {"stale": bool(stale), "ts": lv.get("ts"), "age_s": age}
+
+    val = iran.valuation(q, ons, usd) if q else {"available": False, "note": "قیمت لحظه‌ای در دسترس نبود"}
+    try:
+        bh = iran.bubble_history(hist.get("sekee"), hist.get("ons"), hist.get("price_dollar_rl"), hist.get("geram18"))
+    except Exception as e:  # noqa: BLE001
+        log.exception("bubble history failed %r", e)
+        bh = None
+
+    ir_sum, raw, charts, tfs_by = [], [], {}, {}
+    for sym, meta in IRAN.items():
+        key = meta["key"]
+        df = hist.get(key)
+        if df is None or len(df) < 120:
+            ir_sum.append({"symbol": sym, "kind": "iran", "name": meta["name"], "error": "داده تاریخی tgju در دسترس نیست"})
+            continue
+        try:
+            d1 = closed_only(df.iloc[-1500:].reset_index(drop=True), "1d", now_ts)
+            w1 = closed_only(iran.weekly(df), "1w", now_ts)
+            tfs = {"1d": analyze_tf(d1, "1d")}
+            if len(w1) >= 60:
+                tfs["1w"] = analyze_tf(w1, "1w")
+        except Exception as e:  # noqa: BLE001
+            log.exception("iran analyze %s failed %r", sym, e)
+            ir_sum.append({"symbol": sym, "kind": "iran", "name": meta["name"], "error": "خطا در تحلیل"})
+            continue
+        tfs_by[sym] = tfs
+        lv = q.get(key)
+        price = lv["price"] if lv else float(d1["close"].iloc[-1])
+        td = tfs["1d"]
+        atr = td["atr_last"] or price * 0.01
+        levels = iran_levels(tfs, 0.3 * atr)
+        sup = sorted([l for l in levels if l["price"] < price], key=lambda l: price - l["price"])
+        res = sorted([l for l in levels if l["price"] > price], key=lambda l: l["price"] - price)
+        tot = td["total"] + (tfs["1w"]["total"] if "1w" in tfs else 0)
+        ctx.setdefault("h1", {})[sym] = iran.with_live_bar(df, lv, now_ts)
+        ctx.setdefault("atr", {})[sym] = {"h1": atr, "h4": atr}
+        summ = {
+            "symbol": sym, "kind": "iran", "name": meta["name"], "price": round(price), "decimals": 0,
+            "unit": "تومان", "last_bar": int(d1["time"].iloc[-1]), "source": "tgju",
+            "quote_ts": lv.get("ts") if lv else None, "quote_time": lv.get("ts_text") if lv else None,
+            "stale": (qmeta.get(sym) or {}).get("stale", not bool(lv)),
+            "change_24h": lv["change_pct"] if lv else change_pct(d1, int(d1["time"].iloc[-1]), 24),
+            "day_high": lv["high"] if lv else None, "day_low": lv["low"] if lv else None,
+            "bias": {TF_FA[k]: tfs[k]["bias"] for k in ("1w", "1d") if k in tfs},
+            "bias_detail": {TF_FA[k]: {"structure": tfs[k]["struct_score"], "ema": tfs[k]["ema_score"],
+                                       "last_event": (tfs[k]["events"][-1]["type"] + "-" + tfs[k]["events"][-1]["dir"])
+                                       if tfs[k]["events"] else None} for k in tfs},
+            "rsi_d1": round(td["rsi_last"], 1) if td["rsi_last"] is not None else None,
+            "atr_d1": round(atr), "rsi_h1": None, "atr_h1": None,
+            "ema": {k: (None if math.isnan(td[k].iloc[-1]) else round(float(td[k].iloc[-1])))
+                    for k in ("ema20", "ema50", "ema200")},
+            "last_event": ({"type": td["events"][-1]["type"], "dir": td["events"][-1]["dir"],
+                            "level": round(td["events"][-1]["level"])} if td["events"] else None),
+            "support": round(sup[0]["price"]) if sup else None,
+            "resistance": round(res[0]["price"]) if res else None,
+            "support_dist_pct": round((price - sup[0]["price"]) / price * 100, 2) if sup else None,
+            "resistance_dist_pct": round((res[0]["price"] - price) / price * 100, 2) if res else None,
+            "market_open": ms["open"],
+            "htf_bias": "bull" if tot >= 2 else "bear" if tot <= -2 else "range",
+        }
+        ir_sum.append(summ)
+        chart = {"symbol": sym, "decimals": 0, "generated": now_ts, "unit": "تومان",
+                 "levels": [{"p": round(l["price"]), "s": l["strength"]} for l in
+                            sorted(levels, key=lambda l: abs(l["price"] - price))[:10]], "tf": {}}
+        chart["tf"]["D1"] = _overlay(td, 260, 0)
+        if "1w" in tfs:
+            chart["tf"]["W1"] = _overlay(tfs["1w"], 200, 0)
+        charts[sym] = chart
+        if ms["day"] == "fri":
+            summ["note"] = "جمعه بازار ایران تعطیل است — ستاپ جدید صادر نشد"
+            continue
+        for direction in ("long", "short"):
+            try:
+                st = build_setup(sym, "iran", tfs, direction, "daily", levels, price, now_ts, None)
+            except Exception as e:  # noqa: BLE001
+                log.exception("iran setup %s %s failed %r", sym, direction, e)
+                st = None
+            if st:
+                st["name"] = meta["name"]
+                raw.append(st)
+
+    xau = next((s for s in summaries if s.get("symbol") == "XAUUSD" and "error" not in s), None)
+    ons_trend, ons_src = (xau["htf_bias"], "XAUUSD") if xau else (None, None)
+    if ons_trend is None and hist.get("ons") is not None:
+        try:
+            od = closed_only(hist["ons"].iloc[-800:].reset_index(drop=True), "1d", now_ts)
+            ot = analyze_tf(od, "1d")
+            ons_trend, ons_src = ot["bias"], "tgju ons D1"
+        except Exception:  # noqa: BLE001
+            pass
+    usd_s = next((s for s in ir_sum if s["symbol"] == "IR_USD" and "error" not in s), None)
+    g_s = next((s for s in ir_sum if s["symbol"] == "IR_GERAM18" and "error" not in s), None)
+    ctx["iran"] = {"ons_trend": ons_trend, "usd_trend": usd_s["htf_bias"] if usd_s else None,
+                   "gram_trend": g_s["htf_bias"] if g_s else None, "valuation": val, "quotes_meta": qmeta}
+    cands = []
+    exp_h = EXPIRY_HOURS["daily"]
+    for st in raw:
+        fpts, fbr, warn, nts = iran.fundamental_iran(st, ctx)
+        st.update(fundamental=fpts, fund_breakdown=fbr, news_warning=warn, data_notes=nts,
+                  score=round(st["technical"] + fpts), created_ts=now_ts, expires_ts=now_ts + exp_h * 3600,
+                  created_at=teh(now_ts), expires_at=teh(now_ts + exp_h * 3600), sim_from_ts=iran_sim_from(now_ts),
+                  unit="تومان", news_lock={"locked_now": False, "windows": []})
+        st["invalidation"] = st["invalidation"].replace("عدم فعال شدن تا زمان انقضا",
+                                                        "عدم فعال شدن تا ۵ روز (انقضا)")
+        cands.append(st)
+    section = {
+        "market": ms, "source": qsrc or ("tgju history" if any(v is not None for v in hist.values()) else None),
+        "available": bool(q) or any(v is not None for v in hist.values()),
+        "quotes": quotes, "valuation": val, "bubble_history": bh, "notes": notes,
+        "drivers": {"ons_trend": ons_trend, "ons_source": ons_src, "ons": ons,
+                    "usd_trend": ctx["iran"]["usd_trend"], "usd": usd,
+                    "gram_trend": ctx["iran"]["gram_trend"]},
+        "history_ok": {k: v is not None for k, v in hist.items()},
+    }
+    return section, ir_sum, cands, charts
+
+
+# ------------------------------------------------------------------ v2: correlation warnings
+def usd_exposure(s: dict) -> int | None:
+    if s["kind"] != "forex":
+        return None
+    sgn = 1 if s["direction"] == "long" else -1
+    return sgn if FOREX[s["symbol"]]["usd_side"] == "base" else -sgn
+
+
+def correlation_warnings(pub: list[dict], mutate: bool = True) -> list[dict]:
+    """Warn when several same-direction setups are effectively one bet (counts distinct symbols)."""
+    groups = []
+    nsym = lambda xs: len({x["symbol"] for x in xs})  # noqa: E731
+    for d in ("long", "short"):
+        cr = [s for s in pub if s["kind"] == "crypto" and s["direction"] == d]
+        if nsym(cr) >= 3:
+            groups.append(("crypto", d, cr, f"{nsym(cr)} رمزارز با ستاپ {'خرید' if d == 'long' else 'فروش'} هم‌زمان — "
+                                            "این‌ها به‌شدت هم‌بسته‌اند؛ در عمل یک معامله بزرگ هستند. ریسک کل را تقسیم کنید."))
+        ir = [s for s in pub if s["kind"] == "iran" and s["symbol"] != "IR_USD" and s["direction"] == d]
+        if nsym(ir) >= 2:
+            groups.append(("iran_gold", d, ir, f"{nsym(ir)} ستاپ هم‌جهت روی طلا/سکه داخلی — دارایی‌های تقریباً یکسان؛ هم‌زمان وارد نشوید."))
+    for e in (1, -1):
+        fx = [s for s in pub if usd_exposure(s) == e]
+        if nsym(fx) >= 3:
+            groups.append(("usd", e, fx, f"{nsym(fx)} ستاپ فارکس/طلا همگی {'خرید' if e > 0 else 'فروش'} دلار آمریکا هستند — "
+                                         "در عمل یک موقعیت روی دلار؛ ریسک کل را محدود کنید."))
+    out = []
+    for g, d, items, msg in groups:
+        if mutate:
+            for s in items:
+                if msg not in s.setdefault("correlation", []):
+                    s["correlation"].append(msg)
+        out.append({"group": g, "direction": d, "symbols": sorted({s["symbol"] for s in items}), "message": msg})
+    return out
 
 
 def select(cands: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -317,11 +537,25 @@ def analyze(skip_track=False):
             save_json(DATA / "candles" / f"{sym}.json", chart)
         log.info("%s done: %d candidates", sym, len(cs))
 
+    # ---- v2: Iranian domestic gold & currency
+    ir_section = None
+    try:
+        ir_section, ir_sum, ir_cands, ir_charts = analyze_iran(ctx, now_ts, summaries)
+        summaries += ir_sum
+        cands += ir_cands
+        for sym, ch in ir_charts.items():
+            save_json(DATA / "candles" / f"{sym}.json", ch)
+        status["iran"] = bool(ir_section.get("quotes")) or ("stale" if ir_section.get("available") else False)
+        log.info("iran done: %d candidates", len(ir_cands))
+    except Exception as e:  # noqa: BLE001
+        log.exception("iran failed: %r", e)
+        status["iran"] = False
+
     # ---- self-review of past analyses + bounded score feedback
     pred = load_json(DATA / "predictions.json", {"snapshots": []})
     review = None
     try:
-        review = rv.run_review(pred, ctx.get("h1", {}), now_ts)
+        review = rv.run_review(pred, ctx.get("h1", {}), now_ts, load_json(DATA / "backtest.json", None))
         save_json(DATA / "review.json", review)
         save_json(DATA / "review_history.json",
                   rv.update_review_history(load_json(DATA / "review_history.json", {"days": []}), review))
@@ -331,6 +565,7 @@ def analyze(skip_track=False):
         log.exception("review failed: %r", e)
         status["review"] = False
     pub, near = select(cands)
+    correlation_warnings(pub)
     hist = load_json(DATA / "history.json", {"signals": []})
     sigs = hist["signals"]
     final = []
@@ -357,8 +592,9 @@ def analyze(skip_track=False):
     new_pub = [f for f in final if not f.get("carried")]
     save_json(DATA / "predictions.json",
               rv.add_snapshot(pred, rv.make_snapshot(now_ts, new_pub, near, summaries, ctx.get("atr", {})), now_ts))
+    events = []
     if not skip_track:
-        track_signals(hist, now_ts)
+        _, events = track_signals(hist, now_ts)
     save_json(DATA / "history.json", hist)
     j = journal(sigs)
     j["generated"] = now_ts
@@ -367,7 +603,12 @@ def analyze(skip_track=False):
     by_id = {h["id"]: h for h in sigs}
     final = [{**f, **{k: by_id[f["id"]].get(k) for k in ("status", "filled_at", "tp1_at", "closed_at", "result_r")}}
              for f in final]
+    # v2: setups that expired unfilled or reached TP1 before entry leave the active list
+    final = [f for f in final if f.get("status") in OPEN]
     open_sigs = [h for h in sigs if h["status"] in OPEN and h["id"] not in {f["id"] for f in final}]
+    recent_closed = sorted([h for h in sigs if h["status"] not in OPEN and (h.get("closed_at") or 0) >= now_ts - 2 * 86400],
+                           key=lambda h: -(h.get("closed_at") or 0))[:12]
+    corr = correlation_warnings(final + open_sigs, mutate=False)
 
     upcoming = [e for e in (cal or []) if e.get("impact") == "High" and e["ts"] >= now_ts - 3600][:6]
     report = {
@@ -377,47 +618,75 @@ def analyze(skip_track=False):
         "macro": {"fear_greed": fng, "btc_dominance": dom, "dxy": dxy},
         "mood": market_mood(fng, dom, summaries, dxy["total"] if dxy else None),
         "setups": final, "open_signals": open_sigs, "near": near, "symbols": summaries,
-        "high_impact_upcoming": upcoming,
+        "high_impact_upcoming": upcoming, "iran": ir_section, "correlation": corr, "recent_closed": recent_closed,
+        "version": 2,
         "review_summary": {"date": review["yesterday"]["date"], "lessons": review["lessons"][:3]} if review else None, "sources": status,
         "stats": {"candidates": len(cands), "published": len(final), "runtime_s": round(time.time() - t_start, 1)},
         "thresholds": {"min_score": MIN_SCORE, "min_rr": MIN_RR},
     }
     save_json(DATA / "report.json", report)
+    try:
+        alerts.process(events, now_ts)
+        alerts.send_summary(report, now_ts)
+    except Exception as e:  # noqa: BLE001
+        log.exception("alerts failed %r", e)
     log.info("report written: %d setups, %d near, %d candidates", len(final), len(near), len(cands))
     return report
 
 
 # ------------------------------------------------------------------ tracking
+def _track_frame(sym: str, cache: dict):
+    if sym in cache:
+        return cache[sym]
+    df = None
+    if sym in CRYPTO:
+        df, _ = src.crypto_candles(sym, "15m", 1000)
+    elif sym in FOREX:
+        fr = src.forex_candles(sym)
+        df = fr.get("15m") if fr else None
+    elif sym in IRAN:
+        if "_iran_q" not in cache:
+            cache["_iran_q"] = iran.live_quotes()[0] or {}
+        key = IRAN[sym]["key"]
+        h = iran.history(key)
+        df = iran.with_live_bar(h, cache["_iran_q"].get(key), int(time.time()))
+    cache[sym] = df
+    return df
+
+
 def track_signals(hist: dict, now_ts: int):
+    """Updates outcomes; returns (changed_count, alert_events)."""
     cache = {}
     changed = 0
+    events = []
     for s in hist["signals"]:
         if s.get("status") not in OPEN:
             continue
-        sym = s["symbol"]
-        if sym not in cache:
-            if sym in CRYPTO:
-                df, _ = src.crypto_candles(sym, "15m", 1000)
-            else:
-                fr = src.forex_candles(sym)
-                df = fr.get("15m") if fr else None
-            cache[sym] = df
-        df = cache[sym]
+        df = _track_frame(s["symbol"], cache)
         if df is None:
             continue
-        upd = simulate(s, df, now_ts, MAX_HOLD_HOURS[s["style"]])
+        prev = s.get("status")
+        upd = simulate(s, df, now_ts, MAX_HOLD_HOURS.get(s["style"], 48))
         if any(s.get(k) != v for k, v in upd.items()):
             changed += 1
+        # zone-entry alert: price traded inside the entry zone since the last check while still pending
+        since = s.get("last_checked") or s.get("sim_from_ts") or s["created_ts"]
+        if upd["status"] == "pending":
+            seg = df[df["time"] >= since - 900]
+            if len(seg) and bool(((seg["low"] <= s["entry_high"]) & (seg["high"] >= s["entry_low"])).any()):
+                events.append({"type": "zone", "signal": s})
         s.update(upd)
         s["last_checked"] = now_ts
         s["last_price"] = round(float(df["close"].iloc[-1]), s.get("decimals", 5))
-    return changed
+        if upd["status"] != prev:
+            events.append({"type": upd["status"], "prev": prev, "signal": s})
+    return changed, events
 
 
 def track():
     now_ts = int(time.time())
     hist = load_json(DATA / "history.json", {"signals": []})
-    changed = track_signals(hist, now_ts)
+    changed, events = track_signals(hist, now_ts)
     save_json(DATA / "history.json", hist)
     j = journal(hist["signals"])
     j["generated"] = now_ts
@@ -430,17 +699,33 @@ def track():
             rep[key] = [{**x, **{k: by_id.get(x.get("id"), {}).get(k, x.get(k))
                                  for k in ("status", "filled_at", "tp1_at", "closed_at", "result_r", "last_price")}}
                         for x in rep.get(key, [])]
+        moved = [x for x in rep.get("setups", []) + rep.get("open_signals", []) if x.get("status") not in OPEN]
+        rep["setups"] = [x for x in rep.get("setups", []) if x.get("status") in OPEN]
+        rep["open_signals"] = [x for x in rep.get("open_signals", []) if x.get("status") in OPEN]
+        rc = {x["id"]: x for x in rep.get("recent_closed", []) + moved}
+        rep["recent_closed"] = sorted(rc.values(), key=lambda h: -(h.get("closed_at") or 0))[:12]
         rep["tracked_at"] = now_ts
         save_json(DATA / "report.json", rep)
-    log.info("tracked: %d changed", changed)
+    try:
+        alerts.process(events, now_ts)
+    except Exception as e:  # noqa: BLE001
+        log.exception("alerts failed %r", e)
+    log.info("tracked: %d changed, %d alert events", changed, len(events))
 
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["analyze", "track"])
+    ap.add_argument("cmd", choices=["analyze", "track", "backtest"])
+    ap.add_argument("--days", type=int, default=365)
     a = ap.parse_args()
-    analyze() if a.cmd == "analyze" else track()
+    if a.cmd == "analyze":
+        analyze()
+    elif a.cmd == "track":
+        track()
+    else:
+        from . import backtest
+        backtest.main(a.days)
 
 
 if __name__ == "__main__":

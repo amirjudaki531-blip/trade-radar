@@ -2,7 +2,7 @@
 
 **نسخه زنده / Live app:** https://amirjudaki531-blip.github.io/trade-radar/
 
-تحلیل روزانه پرایس‌اکشن برای کریپتو و فارکس، کاملاً خودکار روی GitHub Actions، با یک اپ وب فارسی (PWA) که روی آیفون به صفحه اصلی اضافه می‌شود و آفلاین هم آخرین داده را نشان می‌دهد.
+تحلیل روزانه پرایس‌اکشن برای کریپتو، فارکس و **بازار طلا و ارز ایران**، کاملاً خودکار روی GitHub Actions، با یک اپ وب فارسی (PWA) که روی آیفون به صفحه اصلی اضافه می‌شود و آفلاین هم آخرین داده را نشان می‌دهد.
 
 > ⚠️ **توصیه مالی نیست.** این پروژه فقط ابزار تحلیل و آموزش است؛ هیچ معامله‌ای انجام نمی‌دهد و مسئولیت تصمیم‌ها با خود کاربر است. *Not financial advice. Analysis only — it never places trades.*
 
@@ -12,9 +12,25 @@
 
 ### چه کار می‌کند؟
 - **روزی دو بار** (۰۸:۰۰ و ۱۶:۰۰ به وقت تهران) موتور تحلیل اجرا می‌شود و فایل‌های `data/*.json` را به‌روز می‌کند.
-- **هر ساعت** نتیجه سیگنال‌ها (TP1 / TP2 / حد ضرر / انقضا) پیگیری و کارنامه به‌روز می‌شود.
+- **هر ۳۰ دقیقه** نتیجه سیگنال‌ها (TP1 / TP2 / حد ضرر / انقضا) پیگیری و کارنامه به‌روز می‌شود.
 - **هر صبح** «بازبینی تحلیل‌های دیروز» ساخته می‌شود: نمره ستاپ‌ها (منتشرشده و نزدیک)، دقت بایاس هر تایم‌فریم، نگه‌داشتن سطوح کلیدی، دقت ۷ و ۳۰ روزه به تفکیک دسته، درس‌های خودکار و **تنظیم محدود امتیاز** هر نوع ستاپ (حداقل ۱۰ نمونه، سقف ±۱۰ امتیاز).
 - پس از هر اجرا سایت به‌صورت خودکار روی GitHub Pages منتشر می‌شود.
+
+
+### تازه‌های نسخه ۲
+- **بازار ایران** (تب «بازار ایران» و خلاصه در خانه): طلای ۱۸ و ۲۴ عیار، مثقال، سکه امامی/بهار/نیم/ربع/گرمی، دلار آزاد و انس — همه به **تومان** با اعداد فارسی، از tgju.org. تحلیل پرایس‌اکشن روزانه/هفتگی روی طلای ۱۸، سکه امامی، مثقال و دلار؛ **حباب سکه** نسبت به ارزش ذاتی (انس × دلار × ۸٫۱۳۳ × ۰٫۹ ÷ ۳۱٫۱۰۳۵) و **پریمیوم/دیسکانت طلای ۱۸** (انس × دلار ÷ ۳۱٫۱۰۳۵ × ۰٫۷۵)، تاریخچه یک‌ساله حباب، و ستاپ‌های «سوئینگ روزانه» با همان قانون امتیاز ≥۷۰ و R:R ≥ ۱:۲. ساعات بازار (شنبه تا چهارشنبه، پنجشنبه نیمه‌وقت، جمعه تعطیل) و قدیمی بودن هر قیمت علامت‌گذاری می‌شود. داده درون‌روزی عمومی وجود ندارد، پس فقط کندل روزانه.
+- **ستاپ‌های هوشمندتر:** انقضای خودکار لیمیت‌ها (۲۴ ساعت روزانه، ۷۲ ساعت سوئینگ، ۵ روز ایران)، حذف ستاپی که قبل از ورود به TP1 رسید، **اسکالپ M15** نزدیک قیمت (حداکثر ۱ ATR ساعتی)، **نسبت لانگ/شورت و تغییر OI** از OKX با پرچم لانگ‌اسکوئیز/شورت‌اسکوئیز، **هشدار هم‌بستگی** (چند ستاپ هم‌جهت کریپتو، فارکس هم‌جهت دلار، طلا/سکه داخلی)، **قفل خبری** فارکس/طلا از ۳۰ دقیقه قبل تا ۳۰ دقیقه بعد از خبر پراهمیت.
+- **بک‌تست** (تب «بک‌تست»): اجرای همین قوانین روی ۱ سال داده (کریپتو H1/H4/M15، فارکس/طلا فقط سوئینگ، ایران ۲ سال روزانه)؛ نرخ برد، میانگین R، انتظار، PF و بیشترین افت به تفکیک بازار/سبک/نوع ستاپ/نماد/بازه امتیاز. هفته‌ای یک بار اجرا می‌شود و تا جمع شدن نمونه زنده کافی، تنظیم امتیاز بازبینی را با برچسب «بک‌تست» (نیم‌وزن، سقف ±۱۰) بذرگذاری می‌کند.
+- **هشدار تلگرام (اختیاری):** ورود قیمت به ناحیه، فعال شدن، TP1/TP2/حد ضرر/سربه‌سر، باطل/منقضی شدن، و خلاصه پس از گزارش‌های ۰۸:۰۰ و ۱۶:۰۰. پیگیری هر ۳۰ دقیقه. بدون Secret هیچ پیامی ارسال نمی‌شود.
+- **ابزارهای معامله‌گر:** بینش هوشمند از معاملات ثبت‌شده (ساعت، نماد، نوع ستاپ، هم‌جهت/خلاف سیگنال)، ردیاب حد زیان روزانه/هفتگی با هشدار، محاسبه حجم با سرمایه تومانی و تبدیل ریسک دلاری به تومان، و نمای **چند تایم‌فریمی** چارت.
+- **طراحی تازه:** پوسته تیره/روشن، کارت‌های یکدست، جزئیات بازشونده، «امروز در یک نگاه»، کشیدن برای تازه‌سازی.
+
+### راه‌اندازی هشدار تلگرام
+1. در تلگرام به **@BotFather** پیام دهید، `/newbot` را بفرستید و توکن ربات را بگیرید.
+2. ربات خود را باز کنید و **Start** را بزنید.
+3. Chat ID خود را از **@userinfobot** (عدد Id) یا از `https://api.telegram.org/bot<TOKEN>/getUpdates` (`chat.id`) بردارید.
+4. در ریپو: **Settings → Secrets and variables → Actions → New repository secret** و دو Secret بسازید: `TELEGRAM_BOT_TOKEN` و `TELEGRAM_CHAT_ID`.
+5. **Actions → Analyze → Run workflow** را بزنید تا اولین خلاصه برسد. برای قطع، یکی از Secretها را حذف کنید.
 
 ### نمادها
 BTC، ETH، SOL، BNB، XRP (جفت USDT) + EURUSD، GBPUSD، USDJPY، AUDUSD، USDCAD، XAUUSD. در تعطیلی آخر هفته، فارکس و طلا فقط نمایش داده می‌شوند و ستاپی برایشان صادر نمی‌شود.
@@ -49,13 +65,17 @@ engine/            Python 3.11 analysis engine (run by GitHub Actions)
   scoring.py       fundamental filter (25)
   tracker.py       outcome simulation (limit at zone mid, half at TP1, SL→BE) + journal stats
   review.py        daily self-review, rolling 7/30-day accuracy, lessons, bounded score feedback
-  run.py           `python -m engine.run analyze | track`
+                   (seeded from backtest stats until live samples suffice)
+  iran.py          v2: tgju.org live quotes + daily history (toman), market hours, coin bubble / 18k premium
+  backtest.py      v2: walk-forward backtest of the live rules → data/backtest.json
+  alerts.py        v2: optional Telegram alerts, deduped via data/alerts_state.json
+  run.py           `python -m engine.run analyze | track | backtest [--days N]`
 tests/             pytest on synthetic data (structure, BOS/CHoCH, FVG, OB, sweeps, scoring, tracker, review)
 web/               static PWA (vanilla JS modules, no build step), Persian RTL, self-hosted Vazirmatn +
                    TradingView Lightweight Charts (no external widgets), manifest + service worker
 data/              JSON written by the engine: report, candles/<SYM>, history, journal, calendar,
                    predictions, review, review_history
-.github/workflows/ analyze.yml (08:00 & 16:00 Tehran), track.yml (hourly), pages.yml (deploy)
+.github/workflows/ analyze.yml (08:00 & 16:00 Tehran), track.yml (every 30 min), backtest.yml (weekly, Fri), pages.yml (deploy)
 ```
 Every data source has retries and fallbacks. Numbers are never invented: a missing source is marked as missing in the report and in each setup's notes.
 

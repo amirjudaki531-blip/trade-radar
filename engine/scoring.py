@@ -17,7 +17,7 @@ def fundamental(setup: dict, ctx: dict, now_ts: int, expires_ts: int) -> tuple[f
     sym, kind, d = setup["symbol"], setup["kind"], setup["direction"]
     sgn = 1 if d == "long" else -1
     pts = 25.0
-    br = {"news": 0.0, "dxy": 0.0, "funding": 0.0, "sentiment": 0.0}
+    br = {"news": 0.0, "dxy": 0.0, "funding": 0.0, "positioning": 0.0, "sentiment": 0.0}
     warn, notes = [], []
 
     # --- news
@@ -77,6 +77,13 @@ def fundamental(setup: dict, ctx: dict, now_ts: int, expires_ts: int) -> tuple[f
             oi = der.get("oi_change_24h")
             if br["funding"] < 0 and oi is not None and oi > 0.10:
                 br["funding"] -= 2.0
+        sq = der.get("squeeze")
+        if sq == "longsqueeze" and sgn > 0:
+            br["positioning"] = -4.0
+            warn.append(f"ریسک لانگ‌اسکوئیز: نسبت لانگ/شورت {der.get('ls_ratio')} و افزایش OI — سمت خرید شلوغ است")
+        elif sq == "shortsqueeze" and sgn < 0:
+            br["positioning"] = -4.0
+            warn.append("ریسک شورت‌اسکوئیز: شورت‌های شلوغ با افزایش OI")
         fng = ctx.get("fng")
         if fng is None:
             notes.append("شاخص ترس و طمع در دسترس نبود")
@@ -91,3 +98,29 @@ def fundamental(setup: dict, ctx: dict, now_ts: int, expires_ts: int) -> tuple[f
 
     pts = max(0.0, min(25.0, pts + sum(br.values())))
     return round(pts, 1), br, warn, notes
+
+
+def news_lockouts(setup: dict, calendar: list | None, now_ts: int, expires_ts: int, lock_min: int = 30) -> dict:
+    """v2: forex/gold setups are locked from 30 min before to 30 min after each high-impact event of an
+    affected currency that falls inside the setup's life. Returns {locked_now, windows:[...]}."""
+    if setup["kind"] != "forex" or not calendar:
+        return {"locked_now": False, "windows": []}
+    ccys = affected_currencies(setup["symbol"], setup["kind"])
+    lock = lock_min * 60
+    wins = []
+    for e in calendar:
+        if e.get("impact") != "High" or e.get("country") not in ccys:
+            continue
+        a, b = e["ts"] - lock, e["ts"] + lock
+        if b < now_ts or a > expires_ts:
+            continue
+        wins.append({"from_ts": a, "to_ts": b, "event_ts": e["ts"], "title": e.get("title"),
+                     "country": e.get("country")})
+    return {"locked_now": any(w["from_ts"] <= now_ts <= w["to_ts"] for w in wins), "windows": wins}
+
+
+def in_lockout(setup: dict, ts: int) -> dict | None:
+    for w in (setup.get("news_lock") or {}).get("windows", []):
+        if w["from_ts"] <= ts <= w["to_ts"]:
+            return w
+    return None

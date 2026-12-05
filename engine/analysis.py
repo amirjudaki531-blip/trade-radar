@@ -14,14 +14,29 @@ from .ta import structure as st
 from .ta import zones as zn
 from .ta import candles as cd
 
-TF_SEC = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
-SWING_PARAMS = {"15m": (2, 2, 0.6), "1h": (3, 3, 0.75), "4h": (3, 3, 0.75), "1d": (2, 2, 0.75)}
-TF_FA = {"15m": "M15", "1h": "H1", "4h": "H4", "1d": "D1"}
+TF_SEC = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
+SWING_PARAMS = {"15m": (2, 2, 0.6), "1h": (3, 3, 0.75), "4h": (3, 3, 0.75), "1d": (2, 2, 0.75), "1w": (2, 2, 0.75)}
+TF_FA = {"15m": "M15", "1h": "H1", "4h": "H4", "1d": "D1", "1w": "W1"}
+# Which timeframe plays which role for each setup style. intraday/swing keep the v1 behaviour exactly.
+STYLE_ROLES = {
+    "intraday": dict(entry="1h", trig="15m", htf="4h", top="1d", mid="4h", struct="1h", liq="1h", div="1h",
+                     targets=("1h", "4h"), dist_tf="4h", dist_mult=1.5, liq2=None),
+    "swing": dict(entry="4h", trig="1h", htf="1d", top="1d", mid="4h", struct="4h", liq="1h", div="1h",
+                  targets=("4h", "1d"), dist_tf="4h", dist_mult=2.5, liq2="4h"),
+    # v2: near-price M15 scalp, zone must lie within 1x H1 ATR of the current price
+    "scalp": dict(entry="15m", trig="15m", htf="1h", top="4h", mid="1h", struct="15m", liq="15m", div="15m",
+                  targets=("15m", "1h"), dist_tf="1h", dist_mult=1.0, liq2=None),
+    # v2: Iranian market (daily candles only): D1 zones, W1 bias
+    "daily": dict(entry="1d", trig="1d", htf="1w", top="1w", mid="1d", struct="1d", liq="1d", div="1d",
+                  targets=("1d", "1w"), dist_tf="1d", dist_mult=2.5, liq2="1w"),
+}
 DIR_FA = {"long": "خرید", "short": "فروش"}
 ZONE_FA = {"ob": "اوردربلاک", "fvg": "FVG (شکاف ارزش منصفانه)", "sd": "ناحیه عرضه/تقاضا", "sr": "سطح حمایت/مقاومت"}
 
 
 def price_decimals(symbol: str, price: float) -> int:
+    if symbol.startswith("IR_"):
+        return 0          # toman
     if symbol.endswith("JPY"):
         return 3
     if symbol == "XAUUSD":
@@ -131,14 +146,15 @@ def _trigger(t_trig: dict, direction: str, lo: float, hi: float, now_price: floa
 def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, levels: list[dict],
                 now_price: float, now_ts: int, asian: dict | None) -> dict | None:
     sgn = 1 if direction == "long" else -1
-    entry_tf, trig_tf = ("1h", "15m") if style == "intraday" else ("4h", "1h")
-    htf_tf = "4h" if style == "intraday" else "1d"
+    R = STYLE_ROLES[style]
+    entry_tf, trig_tf, htf_tf = R["entry"], R["trig"], R["htf"]
     te, tt, th = tfs.get(entry_tf), tfs.get(trig_tf), tfs.get(htf_tf)
-    t4, td = tfs.get("4h"), tfs.get("1d")
+    t4, td = tfs.get(R["mid"]), tfs.get(R["top"])
     if te is None or te["atr_last"] is None or tt is None:
         return None
     atr_e = te["atr_last"]
-    max_dist = (1.5 if style == "intraday" else 2.5) * (t4["atr_last"] if t4 and t4["atr_last"] else 3 * atr_e)
+    tdist = tfs.get(R["dist_tf"])
+    max_dist = R["dist_mult"] * (tdist["atr_last"] if tdist and tdist["atr_last"] else 3 * atr_e)
 
     # ---- point of interest: primary zones on entry TF, confluence from HTF / S/R
     prim = _zones_for(te, direction, "")
@@ -198,8 +214,7 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
 
     # ---- targets: opposing liquidity (swing highs/lows), S/R, opposing zones
     tg = []
-    tf_targets = ("1h", "4h") if style == "intraday" else ("4h", "1d")
-    for tfk in tf_targets:
+    for tfk in R["targets"]:
         t = tfs.get(tfk)
         if not t:
             continue
@@ -234,7 +249,7 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
     d_tot = td["total"] * sgn if td else 0
     h4_tot = t4["total"] * sgn if t4 else 0
     htf_pts = max(0.0, min(15.0, (d_tot + 3) / 6 * 6 + (h4_tot + 3) / 6 * 9))
-    ts = te if style == "swing" else tfs["1h"]
+    ts = tfs.get(R["struct"]) or te
     s_tot = ts["total"] * sgn
     last_ev = ts["events"][-1] if ts["events"] else None
     ev_recent = last_ev is not None and last_ev["idx"] >= len(ts["df"]) - 40
@@ -243,7 +258,8 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
     zone_pts = {"ob": 5, "sd": 5, "fvg": 4}[z["type"]] + min(9, 3 * len(poi["conf"])) + (1 if z["fresh"] else 0)
     zone_pts = min(15, zone_pts)
     want = "bull" if sgn > 0 else "bear"
-    sweep_recent = [s for s in tfs["1h"]["sweeps"] if s["dir"] == want and s["idx"] >= len(tfs["1h"]["df"]) - 30]
+    tl = tfs.get(R["liq"]) or te
+    sweep_recent = [s for s in tl["sweeps"] if s["dir"] == want and s["idx"] >= len(tl["df"]) - 30]
     liq_pts = 5 if sweep_recent else 0
     asian_note = None
     if style == "intraday" and asian:
@@ -253,8 +269,9 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
         elif sgn < 0 and asian.get("reclaimed_high"):
             liq_pts += 3
             asian_note = "جمع‌آوری نقدینگی بالای سقف رنج آسیا و برگشت قیمت"
-    elif style == "swing" and t4:
-        if any(s["dir"] == want and s["idx"] >= len(t4["df"]) - 20 for s in t4["sweeps"]):
+    elif R["liq2"] and tfs.get(R["liq2"]):
+        t2l = tfs[R["liq2"]]
+        if any(s["dir"] == want and s["idx"] >= len(t2l["df"]) - 20 for s in t2l["sweeps"]):
             liq_pts += 3
     liq_pts = min(8, liq_pts)
     trig = _trigger(tt, direction, lo, hi, now_price)
@@ -272,12 +289,13 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
     if not any(math.isnan(x) for x in (e20, e50, e200)):
         ema_ok = (e20 > e50 and now_price > e200) if sgn > 0 else (e20 < e50 and now_price < e200)
         conf_pts += 4 if ema_ok else 0
-    div = tfs["1h"]["divergence"]
-    rsi_v = tfs["1h"]["rsi_last"]
+    tdv = tfs.get(R["div"]) or te
+    div = tdv["divergence"]
+    rsi_v = tdv["rsi_last"]
     rsi_note = None
     if div == want:
         conf_pts += 3
-        rsi_note = "واگرایی RSI در جهت ستاپ (H1)"
+        rsi_note = f"واگرایی RSI در جهت ستاپ ({TF_FA[tdv['tf']]})"
     elif rsi_v is not None and ((sgn > 0 and rsi_v < 70) or (sgn < 0 and rsi_v > 30)):
         conf_pts += 1.5
     rv = ind.rel_volume(te["df"])
@@ -299,7 +317,7 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
     reasons = []
     bias_fa = {"bull": "صعودی", "bear": "نزولی", "range": "رنج"}
     if td:
-        reasons.append(f"روند روزانه: {bias_fa[td['bias']]} | H4: {bias_fa[t4['bias']] if t4 else '—'}")
+        reasons.append(f"روند {TF_FA[td['tf']]}: {bias_fa[td['bias']]} | {TF_FA[R['mid']]}: {bias_fa[t4['bias']] if t4 else '—'}")
     if ev_aligned:
         reasons.append(f"{'شکست ساختار (BOS)' if last_ev['type']=='BOS' else 'تغییر کاراکتر (CHoCH)'} "
                        f"{'صعودی' if sgn>0 else 'نزولی'} در {TF_FA[ts['tf']]}")
@@ -307,7 +325,7 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
     for c in poi["conf"][:3]:
         reasons.append(f"هم‌پوشانی با {ZONE_FA[c['type']]} {TF_FA.get(c['tf'], 'چند تایم‌فریمی')}")
     if sweep_recent:
-        reasons.append("جمع‌آوری نقدینگی " + ("کف قبلی (sell-side)" if sgn > 0 else "سقف قبلی (buy-side)") + " در H1")
+        reasons.append("جمع‌آوری نقدینگی " + ("کف قبلی (sell-side)" if sgn > 0 else "سقف قبلی (buy-side)") + f" در {TF_FA[tl['tf']]}")
     if asian_note:
         reasons.append(asian_note)
     if trig["choch"]:

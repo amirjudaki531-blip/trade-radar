@@ -1,10 +1,14 @@
 // Lightweight Charts wrapper with a canvas overlay for zones (entry, OB, FVG, S/D).
 const TEH_OFFSET = 12600; // Asia/Tehran = UTC+03:30 (no DST)
 const LW = () => window.LightweightCharts;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const theme = () => ({ bg: css("--chart-bg") || "#0f141e", grid: css("--chart-grid") || "rgba(148,163,184,.07)", text: css("--chart-text") || "#8e9ab0",
+  line: css("--line-2") || "#223047", up: css("--up") || "#2fbf71", down: css("--down") || "#f0555a", accent: css("--accent") || "#7c93ff" });
 
 export class RadarChart {
-  constructor(host) {
-    this.host = host;
+  constructor(host, { compact = false } = {}) {
+    this.host = host; this.compact = compact;
+    const th = theme(); this.th = th;
     host.innerHTML = `<div class="lw"></div><canvas class="zones"></canvas><div class="legend"></div>`;
     this.el = host.querySelector(".lw");
     this.canvas = host.querySelector("canvas.zones");
@@ -13,18 +17,18 @@ export class RadarChart {
     this.priceLines = [];
     this.chart = LW().createChart(this.el, {
       autoSize: true,
-      layout: { background: { type: "solid", color: "#0f1520" }, textColor: "#8d9bb2", fontFamily: "Vazirmatn, system-ui", fontSize: 11 },
-      grid: { vertLines: { color: "rgba(34,48,71,.45)" }, horzLines: { color: "rgba(34,48,71,.45)" } },
-      rightPriceScale: { borderColor: "#223047", scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { borderColor: "#223047", timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 7 },
+      layout: { background: { type: "solid", color: th.bg }, textColor: th.text, fontFamily: "Vazirmatn, system-ui", fontSize: compact ? 10 : 11 },
+      grid: { vertLines: { color: th.grid }, horzLines: { color: th.grid } },
+      rightPriceScale: { borderColor: th.line, scaleMargins: { top: 0.1, bottom: 0.08 } },
+      timeScale: { borderColor: th.line, timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: compact ? 5 : 8 },
       crosshair: { mode: 0 },
       handleScale: { axisPressedMouseMove: { time: true, price: true } },
     });
     this.candles = this.chart.addCandlestickSeries({
-      upColor: "#22c55e", downColor: "#f04747", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#f04747",
+      upColor: th.up, downColor: th.down, borderVisible: false, wickUpColor: th.up, wickDownColor: th.down,
     });
     const line = (color, w = 1) => this.chart.addLineSeries({ color, lineWidth: w, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    this.ema = { ema20: line("#38bdf8"), ema50: line("#f5a524"), ema200: line("#a78bfa", 2) };
+    this.ema = { ema20: line("rgba(124,147,255,.9)"), ema50: line("rgba(231,176,74,.85)"), ema200: line("rgba(160,130,250,.8)", 2) };
     const redraw = () => requestAnimationFrame(() => this.drawZones());
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
     this.ro = new ResizeObserver(redraw);
@@ -67,11 +71,11 @@ export class RadarChart {
     }
     if (setup) {
       const st = bars.length ? bars[Math.max(0, bars.length - 30)].time : first;
-      z.push({ t: Math.min(st, zt(setup.created_ts)), top: setup.entry_high, bottom: setup.entry_low, fill: "rgba(56,189,248,.22)", stroke: "#38bdf8", label: "ENTRY", strong: true });
-      addLine(setup.sl, "#f04747", "SL", 0, 2);
-      addLine(setup.tp1, "#22c55e", "TP1", 0, 2);
-      addLine(setup.tp2, "#16a34a", "TP2", 2, 2);
-      addLine(setup.entry, "#38bdf8", "Entry", 1, 1);
+      z.push({ t: Math.min(st, zt(setup.created_ts)), top: setup.entry_high, bottom: setup.entry_low, fill: "rgba(124,147,255,.20)", stroke: this.th.accent, label: "ENTRY", strong: true });
+      addLine(setup.sl, this.th.down, "SL", 0, 2);
+      addLine(setup.tp1, this.th.up, "TP1", 0, 2);
+      addLine(setup.tp2, this.th.up, "TP2", 2, 2);
+      addLine(setup.entry, this.th.accent, "Entry", 1, 1);
     }
     this.zones = z;
     // markers
@@ -79,10 +83,10 @@ export class RadarChart {
     if (show.structure) {
       for (const s of tfData.swings || []) {
         if (!s.label) continue;
-        m.push({ time: s.t + TEH_OFFSET, position: s.type === "H" ? "aboveBar" : "belowBar", color: s.label.startsWith("H") && s.type === "H" || s.label === "HL" ? "#22c55e" : "#f04747", shape: "circle", size: 0.1, text: s.label });
+        m.push({ time: s.t + TEH_OFFSET, position: s.type === "H" ? "aboveBar" : "belowBar", color: s.label.startsWith("H") && s.type === "H" || s.label === "HL" ? this.th.up : this.th.down, shape: "circle", size: 0.1, text: s.label });
       }
       for (const e of tfData.events || []) {
-        m.push({ time: e.t + TEH_OFFSET, position: e.dir === "bull" ? "belowBar" : "aboveBar", color: e.type === "CHoCH" ? "#f5a524" : "#38bdf8", shape: e.dir === "bull" ? "arrowUp" : "arrowDown", text: e.type });
+        m.push({ time: e.t + TEH_OFFSET, position: e.dir === "bull" ? "belowBar" : "aboveBar", color: e.type === "CHoCH" ? "#e7b04a" : this.th.accent, shape: e.dir === "bull" ? "arrowUp" : "arrowDown", text: e.type });
       }
     }
     m.sort((a, b) => a.time - b.time);
@@ -95,7 +99,7 @@ export class RadarChart {
 
   fit(setup) {
     const n = this.bars.length;
-    const show = Math.min(n, window.innerWidth < 600 ? 90 : 160);
+    const show = Math.min(n, this.compact ? 70 : window.innerWidth < 600 ? 90 : 160);
     this.chart.timeScale().setVisibleLogicalRange({ from: n - show, to: n + 6 });
     if (setup) {
       // make sure entry/SL/TP are inside the visible price range
@@ -147,29 +151,30 @@ export class RadarChart {
     const b = p && p.seriesData ? p.seriesData.get(this.candles) : null;
     const bar = b || (this.bars && this.bars[this.bars.length - 1]);
     if (!bar) { this.legend.innerHTML = ""; return; }
-    const f = (v) => Number(v).toFixed(this.dec);
+    const f = (v) => Number(v).toLocaleString("en-US", { minimumFractionDigits: this.dec, maximumFractionDigits: this.dec });
     const ch = ((bar.close - bar.open) / bar.open) * 100;
-    this.legend.innerHTML = `<b>${this.symbol}</b> · ${this.tfName}<br>O ${f(bar.open)} H ${f(bar.high)} L ${f(bar.low)} C <span style="color:${ch >= 0 ? "#22c55e" : "#f04747"}">${f(bar.close)}</span>`;
+    this.legend.innerHTML = `<b>${this.symbol}</b> · ${this.tfName}<br>O ${f(bar.open)} H ${f(bar.high)} L ${f(bar.low)} C <span style="color:${ch >= 0 ? this.th.up : this.th.down}">${f(bar.close)}</span>`;
   }
 
   destroy() { this.ro.disconnect(); this.chart.remove(); }
 }
 
-export function lineChart(host, points, { color = "#38bdf8", height = 200, baseline = 0 } = {}) {
+export function lineChart(host, points, { height = 200, baseline = 0, precision = 2 } = {}) {
   host.innerHTML = "";
   host.style.height = height + "px";
+  const th = theme();
   const chart = LW().createChart(host, {
     autoSize: true,
-    layout: { background: { type: "solid", color: "transparent" }, textColor: "#8d9bb2", fontFamily: "Vazirmatn, system-ui", fontSize: 11 },
-    grid: { vertLines: { visible: false }, horzLines: { color: "rgba(34,48,71,.45)" } },
+    layout: { background: { type: "solid", color: "transparent" }, textColor: th.text, fontFamily: "Vazirmatn, system-ui", fontSize: 11 },
+    grid: { vertLines: { visible: false }, horzLines: { color: th.grid } },
     rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: false },
     handleScroll: false, handleScale: false, crosshair: { mode: 0 },
   });
   const s = chart.addBaselineSeries({
     baseValue: { type: "price", price: baseline }, lineWidth: 2,
-    topLineColor: "#22c55e", topFillColor1: "rgba(34,197,94,.25)", topFillColor2: "rgba(34,197,94,.02)",
-    bottomLineColor: "#f04747", bottomFillColor1: "rgba(240,71,71,.02)", bottomFillColor2: "rgba(240,71,71,.25)",
-    priceFormat: { type: "price", precision: 2, minMove: 0.01 },
+    topLineColor: th.up, topFillColor1: "rgba(47,191,113,.22)", topFillColor2: "rgba(47,191,113,.02)",
+    bottomLineColor: th.down, bottomFillColor1: "rgba(240,85,90,.02)", bottomFillColor2: "rgba(240,85,90,.22)",
+    priceFormat: { type: "price", precision, minMove: 1 / 10 ** precision },
   });
   // ensure strictly increasing times
   let last = 0;

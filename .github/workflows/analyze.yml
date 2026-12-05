@@ -32,6 +32,9 @@ jobs:
       - name: Unit tests
         run: python -m pytest -q tests
       - name: Run analysis engine
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -m engine.run analyze
       - name: Commit data
         id: commit

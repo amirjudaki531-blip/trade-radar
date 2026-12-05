@@ -29,7 +29,13 @@ FILLED_FINAL = {"win", "loss", "be", "closed_time"}
 TAG_FA = {"ob": "اوردربلاک", "fvg": "FVG", "sd": "عرضه/تقاضا", "sr": "حمایت/مقاومت",
           "sweep": "جمع‌آوری نقدینگی", "bos": "پولبک به شکست ساختار (BOS)"}
 SESSION_FA = {"asia": "آسیا", "london": "لندن", "ny": "نیویورک", "off": "خارج از سشن"}
-STYLE_FA = {"intraday": "روزانه", "swing": "سوئینگ"}
+STYLE_FA = {"intraday": "روزانه", "swing": "سوئینگ", "scalp": "اسکالپ M15", "daily": "سوئینگ روزانه (ایران)"}
+MARKET_FA = {"crypto": "کریپتو", "forex": "فارکس و طلا", "iran": "بازار ایران"}
+BT_WEIGHT = 0.5          # backtest-seeded adjustments count half as much as live results
+
+
+def market_of(symbol: str) -> str:
+    return "iran" if symbol.startswith("IR_") else "crypto" if symbol.endswith("USDT") else "forex"
 TF_LIST = ("D1", "H4", "H1")
 
 
@@ -70,13 +76,14 @@ def yesterday_bounds(now_ts: int) -> tuple[int, int, str]:
 def make_snapshot(now_ts: int, published: list[dict], near: list[dict], summaries: list[dict],
                   bias_atr: dict) -> dict:
     keys = ("symbol", "kind", "direction", "style", "entry", "entry_low", "entry_high", "sl", "tp1", "tp2",
-            "rr", "score", "technical", "fundamental", "tags", "zone_type", "created_ts", "expires_ts", "decimals")
+            "rr", "score", "technical", "fundamental", "tags", "zone_type", "created_ts", "expires_ts", "decimals",
+            "sim_from_ts")
     setups = [{**{k: s.get(k) for k in keys}, "id": s.get("id"), "published": True} for s in published]
     setups += [{**{k: s.get(k) for k in keys}, "published": False,
                 "id": f"near-{s['symbol']}-{now_ts}-{s['style'][0]}{s['direction'][0]}"} for s in near]
     biases, levels = [], []
     for s in summaries:
-        if "error" in s or not s.get("market_open"):
+        if "error" in s or not s.get("market_open") or s.get("kind") == "iran":  # Iran: daily bars only
             continue
         a = bias_atr.get(s["symbol"], {})
         for tf in TF_LIST:
@@ -96,7 +103,8 @@ def add_snapshot(pred: dict, snap: dict, now_ts: int) -> dict:
 
 # ------------------------------------------------------------------ grading
 def grade_setup(s: dict, df: pd.DataFrame | None, now_ts: int) -> dict:
-    g = {"id": s["id"], "symbol": s["symbol"], "direction": s["direction"], "style": s["style"],
+    g = {"id": s["id"], "symbol": s["symbol"], "kind": s.get("kind") or market_of(s["symbol"]),
+         "direction": s["direction"], "style": s["style"],
          "published": s["published"], "score": s["score"], "tags": s.get("tags") or [s.get("zone_type")],
          "created_ts": s["created_ts"], "session": session_of(s["created_ts"]),
          "bucket": score_bucket(s["score"]), "status": "no_data", "triggered": None,
@@ -192,7 +200,7 @@ def agg_binary(items: list[dict], good: str, bad: tuple[str, ...]) -> dict:
 
 def categorize(setups: list[dict]) -> dict:
     cats: dict[str, dict[str, list]] = {d: defaultdict(list) for d in
-                                        ("type", "symbol", "session", "style", "bucket", "source")}
+                                        ("type", "symbol", "session", "style", "bucket", "source", "market")}
     for g in setups:
         for t in g["tags"]:
             cats["type"][t].append(g)
@@ -201,20 +209,28 @@ def categorize(setups: list[dict]) -> dict:
         cats["style"][g["style"]].append(g)
         cats["bucket"][g["bucket"]].append(g)
         cats["source"]["published" if g["published"] else "near"].append(g)
+        cats["market"][g.get("kind") or market_of(g["symbol"])].append(g)
     return cats
 
 
-def compute_adjustments(setups_30: list[dict]) -> dict:
-    """Bounded per-category (setup type tag) score adjustment."""
+def compute_adjustments(setups_30: list[dict], backtest: dict | None = None) -> dict:
+    """Bounded per-category (setup type tag) score adjustment. Live results win once a tag has
+    MIN_SAMPLES closed setups; before that, a tag is seeded from the historical backtest (labelled
+    source="backtest", half weight, same ±cap)."""
     by_tag = categorize(setups_30)["type"]
+    bt = (backtest or {}).get("by_tag") or {}
     out = {}
     for tag in TAG_FA:
         a = agg_setups(by_tag.get(tag, []))
         if a["resolved"] >= MIN_SAMPLES and a["avg_r"] is not None:
             pts = max(-ADJ_CAP, min(ADJ_CAP, round(ADJ_PER_R * a["avg_r"], 1)))
-            out[tag] = {"points": pts, "active": True, **a}
+            out[tag] = {"points": pts, "active": True, "source": "live", **a}
+        elif tag in bt and (bt[tag].get("n") or 0) >= 3 * MIN_SAMPLES and bt[tag].get("avg_r") is not None:
+            pts = max(-ADJ_CAP, min(ADJ_CAP, round(ADJ_PER_R * BT_WEIGHT * bt[tag]["avg_r"], 1)))
+            out[tag] = {"points": pts, "active": True, "source": "backtest", **a,
+                        "bt_n": bt[tag]["n"], "bt_avg_r": bt[tag]["avg_r"], "bt_win_rate": bt[tag].get("win_rate")}
         else:
-            out[tag] = {"points": 0.0, "active": False, **a}
+            out[tag] = {"points": 0.0, "active": False, "source": None, **a}
     return out
 
 
@@ -258,7 +274,9 @@ def lessons(card: dict, cats30: dict, bias30: dict, levels30: dict, adjustments:
                  f"تنظیم امتیاز از {MIN_SAMPLES} نمونه فعال می‌شود).")
     act = {t: a for t, a in adjustments.items() if a["active"] and a["points"]}
     if act:
-        L.append("تنظیم خودکار امتیاز فعال: " + "، ".join(f"{TAG_FA[t]} {a['points']:+g}" for t, a in act.items()) + ".")
+        L.append("تنظیم خودکار امتیاز فعال: " + "، ".join(
+            f"{TAG_FA[t]} {a['points']:+g}" + (" (از بک‌تست)" if a.get("source") == "backtest" else "")
+            for t, a in act.items()) + ".")
     trig = agg_setups([g for v in cats30["source"].values() for g in v])["trigger_rate"]
     if trig is not None and trig < 35:
         L.append(f"فقط {trig}٪ ستاپ‌ها در ۳۰ روز فعال شدند؛ نواحی ورود اغلب از قیمت دور بوده‌اند.")
@@ -282,7 +300,7 @@ def lessons(card: dict, cats30: dict, bias30: dict, levels30: dict, adjustments:
 
 
 # ------------------------------------------------------------------ main entry
-def run_review(pred: dict, candles_h1: dict[str, pd.DataFrame], now_ts: int) -> dict:
+def run_review(pred: dict, candles_h1: dict[str, pd.DataFrame], now_ts: int, backtest: dict | None = None) -> dict:
     snaps = [s for s in pred.get("snapshots", []) if s["ts"] >= now_ts - WINDOW_DAYS * DAY]
     setups, biases, levels = [], [], []
     for sn in snaps:
@@ -331,13 +349,15 @@ def run_review(pred: dict, candles_h1: dict[str, pd.DataFrame], now_ts: int) -> 
             "bias_by_tf": bias_by(bb, "tf"), "bias_by_symbol": bias_by(bb, "symbol"),
             "levels": agg_binary(ll, "held", ("broken",)),
         }
-    adjustments = compute_adjustments(setups)
+    adjustments = compute_adjustments(setups, backtest)
     review = {
         "generated": now_ts, "yesterday": card, "windows": windows, "adjustments": adjustments,
         "adjustment_rule": {"min_samples": MIN_SAMPLES, "cap": ADJ_CAP, "points_per_r": ADJ_PER_R,
-                            "window_days": WINDOW_DAYS},
+                            "window_days": WINDOW_DAYS, "backtest_weight": BT_WEIGHT,
+                            "backtest_min": 3 * MIN_SAMPLES},
+        "backtest_generated": (backtest or {}).get("generated"),
         "lessons": lessons(card, cats30, windows["30d"]["bias_by_tf"], windows["30d"]["levels"], adjustments),
-        "labels": {"type": TAG_FA, "session": SESSION_FA, "style": STYLE_FA},
+        "labels": {"type": TAG_FA, "session": SESSION_FA, "style": STYLE_FA, "market": MARKET_FA},
     }
     return review
 

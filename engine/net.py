@@ -15,11 +15,11 @@ _session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"}
 
 
 def get_json(url: str, params: dict | None = None, retries: int = 3, timeout: float = 15,
-             backoff: float = 1.5) -> Any | None:
+             backoff: float = 1.5, headers: dict | None = None) -> Any | None:
     last = None
     for attempt in range(retries):
         try:
-            r = _session.get(url, params=params, timeout=timeout)
+            r = _session.get(url, params=params, timeout=timeout, headers=headers)
             if r.status_code == 429:
                 last = f"429 rate limited"
                 time.sleep(backoff * (attempt + 2))

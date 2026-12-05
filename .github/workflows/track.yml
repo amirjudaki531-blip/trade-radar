@@ -2,7 +2,7 @@ name: Track
 
 on:
   schedule:
-    - cron: "15 * * * *"    # hourly
+    - cron: "7,37 * * * *"    # every 30 min (GitHub may delay scheduled runs)
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,9 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
       - name: Update signal outcomes
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -m engine.run track
       - name: Commit data
         id: commit

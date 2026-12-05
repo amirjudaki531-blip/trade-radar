@@ -1,0 +1,56 @@
+name: Backtest
+
+on:
+  schedule:
+    - cron: "0 2 * * 5"     # weekly, Friday 05:30 Tehran
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "History window in days (crypto/forex)"
+        default: "365"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Run backtest
+        run: python -m engine.run backtest --days "${{ github.event.inputs.days || '365' }}"
+      - name: Commit backtest
+        id: commit
+        run: |
+          git config user.name "trade-radar-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp data/backtest.json /tmp/backtest.json
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            cp /tmp/backtest.json data/backtest.json
+            git add data/backtest.json
+            if git diff --cached --quiet; then echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            git commit -qm "data: backtest $(date -u +'%Y-%m-%d')" && git push origin HEAD:main && break
+            sleep 7
+          done
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: backtest
+    if: needs.backtest.outputs.changed == 'true'
+    uses: ./.github/workflows/pages.yml

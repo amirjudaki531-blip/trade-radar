@@ -1,16 +1,16 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0f17">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0d14">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Trade Radar">
-<meta name="description" content="تحلیل روزانه پرایس اکشن کریپتو و فارکس">
+<meta name="description" content="تحلیل روزانه پرایس اکشن کریپتو، فارکس و بازار طلا و ارز ایران">
 <title>Trade Radar · رادار معامله</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("tr.theme")||"dark"}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/favicon.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -18,66 +18,71 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="topbar">
+<header class="topbar" id="topbar">
   <div class="brand">
-    <img src="icons/icon-192.png" alt="" width="30" height="30">
-    <div>
-      <div class="brand-name">رادار معامله <span class="en">Trade Radar</span></div>
+    <img src="icons/icon-192.png" alt="" width="34" height="34">
+    <div style="min-width:0">
+      <div class="brand-name">رادار معامله</div>
       <div class="brand-sub" id="updatedAt">در حال بارگذاری…</div>
     </div>
   </div>
   <div class="top-actions">
-    <button class="icon-btn" id="refreshBtn" aria-label="به‌روزرسانی" title="به‌روزرسانی">
-      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
-    </button>
-    <button class="icon-btn" id="settingsBtn" aria-label="تنظیمات" title="تنظیمات">
-      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.67 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.05.24.25.42.5.42h3.84c.25 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
-    </button>
+    <button class="icon-btn" id="themeBtn" aria-label="تغییر پوسته" title="روشن / تیره"></button>
+    <button class="icon-btn" id="refreshBtn" aria-label="به‌روزرسانی" title="به‌روزرسانی"></button>
+    <button class="icon-btn" id="settingsBtn" aria-label="تنظیمات" title="تنظیمات"></button>
   </div>
 </header>
+<div class="ptr" id="ptr" aria-hidden="true"></div>
 
 <div class="offline-banner hidden" id="offlineBanner">آفلاین هستید — آخرین داده ذخیره‌شده نمایش داده می‌شود</div>
 
 <main id="app">
   <section class="view" id="view-dashboard"></section>
   <section class="view" id="view-setups" hidden></section>
+  <section class="view" id="view-iran" hidden></section>
   <section class="view" id="view-chart" hidden></section>
   <section class="view" id="view-watchlist" hidden></section>
   <section class="view" id="view-calendar" hidden></section>
   <section class="view" id="view-journal" hidden></section>
   <section class="view" id="view-review" hidden></section>
+  <section class="view" id="view-backtest" hidden></section>
   <section class="view" id="view-tools" hidden></section>
   <footer class="disclaimer">
-    ⚠️ این اپ فقط ابزار تحلیل و آموزش است و <b>توصیه مالی نیست</b>. تصمیم و مسئولیت هر معامله با خود شماست.
-    <span class="en">Not financial advice.</span>
+    این اپ فقط ابزار تحلیل و آموزش است و <b>توصیه مالی نیست</b>. هیچ معامله‌ای انجام نمی‌دهد؛ تصمیم و مسئولیت هر معامله با خود شماست.
+    <span class="en">Not financial advice · analysis only.</span>
   </footer>
 </main>
 
 <nav class="tabbar" id="tabbar">
-  <button data-tab="dashboard" class="active"><svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg><span>داشبورد</span></button>
-  <button data-tab="setups"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-14a6 6 0 1 0 6 6 6 6 0 0 0-6-6zm0 10a4 4 0 1 1 4-4 4 4 0 0 1-4 4zm0-6a2 2 0 1 0 2 2 2 2 0 0 0-2-2z"/></svg><span>ستاپ‌ها</span></button>
-  <button data-tab="chart"><svg viewBox="0 0 24 24"><path d="M9 4h2v3h1v9h-1v4H9v-4H8V7h1V4zm7 3h2v2h1v6h-1v5h-2v-5h-1V9h1V7zM3 9h2v3h1v5H5v3H3v-3H2v-5h1V9z"/></svg><span>چارت</span></button>
-  <button data-tab="watchlist"><svg viewBox="0 0 24 24"><path d="M3 5h18v2H3zm0 6h18v2H3zm0 6h18v2H3z"/></svg><span>واچ‌لیست</span></button>
-  <button data-tab="more" id="moreBtn"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg><span>بیشتر</span></button>
+  <button data-tab="dashboard" class="active"><span class="ib" data-icon="home"></span><span>خانه</span></button>
+  <button data-tab="setups"><span class="ib" data-icon="target"></span><span>ستاپ‌ها</span></button>
+  <button data-tab="iran"><span class="ib" data-icon="coin"></span><span>بازار ایران</span></button>
+  <button data-tab="chart"><span class="ib" data-icon="chart"></span><span>چارت</span></button>
+  <button data-tab="watchlist"><span class="ib" data-icon="list"></span><span>واچ‌لیست</span></button>
+  <button data-tab="more" id="moreBtn"><span class="ib" data-icon="more"></span><span>بیشتر</span></button>
 </nav>
 
 <div class="sheet-backdrop hidden" id="sheetBackdrop"></div>
 <div class="sheet hidden" id="moreSheet" role="dialog" aria-label="بخش‌های بیشتر">
   <div class="sheet-handle"></div>
   <div class="more-grid">
-    <button data-tab="calendar"><span class="mi">📅</span>تقویم اقتصادی</button>
-    <button data-tab="journal"><span class="mi">📒</span>کارنامه</button>
-    <button data-tab="review"><span class="mi">🧭</span>بازبینی</button>
-    <button data-tab="tools"><span class="mi">🧮</span>ابزارها</button>
+    <button data-tab="calendar"><span class="mi" data-icon="cal"></span>تقویم اقتصادی</button>
+    <button data-tab="journal"><span class="mi" data-icon="book"></span>کارنامه</button>
+    <button data-tab="review"><span class="mi" data-icon="compass"></span>بازبینی</button>
+    <button data-tab="backtest"><span class="mi" data-icon="flask"></span>بک‌تست</button>
+    <button data-tab="tools"><span class="mi" data-icon="calc"></span>ابزارها</button>
+    <button data-tab="tools" data-tool="telegram"><span class="mi" data-icon="bell"></span>هشدار تلگرام</button>
   </div>
 </div>
 <div class="sheet hidden" id="settingsSheet" role="dialog" aria-label="تنظیمات">
   <div class="sheet-handle"></div>
   <h3>تنظیمات</h3>
-  <label class="switch-row"><span>نمایش اعداد فارسی (۱۲۳)</span><input type="checkbox" id="setFaDigits"><i></i></label>
-  <label class="switch-row"><span>قیمت زنده (در صورت دسترسی)</span><input type="checkbox" id="setLive" checked><i></i></label>
-  <p class="muted small">داده‌ها روزی دو بار (۰۸:۰۰ و ۱۶:۰۰ تهران) به‌روزرسانی و نتیجه سیگنال‌ها هر ساعت پیگیری می‌شود.</p>
-  <button class="btn ghost full" id="closeSettings">بستن</button>
+  <label class="switch-row"><span>پوسته روشن</span><input type="checkbox" id="setLight"><i></i></label>
+  <label class="switch-row"><span>اعداد فارسی (۱۲۳)</span><input type="checkbox" id="setFaDigits"><i></i></label>
+  <label class="switch-row"><span>قیمت زنده کریپتو (در صورت دسترسی)</span><input type="checkbox" id="setLive" checked><i></i></label>
+  <button class="btn ghost full" id="showGuide" style="margin-top:12px">نمایش دوباره راهنمای شروع</button>
+  <p class="muted small">تحلیل روزی دو بار (۰۸:۰۰ و ۱۶:۰۰ تهران) اجرا می‌شود، نتیجه سیگنال‌ها هر ۳۰ دقیقه پیگیری می‌شود و بک‌تست هفته‌ای یک بار به‌روز می‌شود.</p>
+  <button class="btn full" id="closeSettings">بستن</button>
 </div>
 <div class="toast hidden" id="toast"></div>
 
