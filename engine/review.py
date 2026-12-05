@@ -24,7 +24,7 @@ KEEP_DAYS = 35
 MIN_SAMPLES = 10
 ADJ_CAP = 10.0
 ADJ_PER_R = 8.0          # points per 1R of average expectancy
-FINAL = {"win", "loss", "be", "closed_time", "expired", "missed"}
+FINAL = {"win", "loss", "be", "closed_time", "expired", "missed", "invalid"}
 FILLED_FINAL = {"win", "loss", "be", "closed_time"}
 TAG_FA = {"ob": "اوردربلاک", "fvg": "FVG", "sd": "عرضه/تقاضا", "sr": "حمایت/مقاومت",
           "sweep": "جمع‌آوری نقدینگی", "bos": "پولبک به شکست ساختار (BOS)"}
@@ -77,7 +77,7 @@ def make_snapshot(now_ts: int, published: list[dict], near: list[dict], summarie
                   bias_atr: dict) -> dict:
     keys = ("symbol", "kind", "direction", "style", "entry", "entry_low", "entry_high", "sl", "tp1", "tp2",
             "rr", "score", "technical", "fundamental", "tags", "zone_type", "created_ts", "expires_ts", "decimals",
-            "sim_from_ts")
+            "sim_from_ts", "entry_mode", "cost_price", "confirm_level")
     setups = [{**{k: s.get(k) for k in keys}, "id": s.get("id"), "published": True} for s in published]
     setups += [{**{k: s.get(k) for k in keys}, "published": False,
                 "id": f"near-{s['symbol']}-{now_ts}-{s['style'][0]}{s['direction'][0]}"} for s in near]

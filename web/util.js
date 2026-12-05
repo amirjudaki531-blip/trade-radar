@@ -150,6 +150,7 @@ export const STATUS_FA = {
   pending: ["در انتظار ورود", "blue"], active: ["فعال", "amber"], tp1: ["TP1 ✓ (ریسک‌فری)", "good"],
   win: ["TP2 ✓ برد", "good"], loss: ["حد ضرر", "bad"], be: ["سربه‌سر پس از TP1", "good"],
   closed_time: ["بسته (زمان)", "neutral"], expired: ["منقضی", "neutral"], missed: ["باطل (TP1 قبل از ورود)", "neutral"],
+  invalid: ["باطل (حد ضرر قبل از تأیید)", "neutral"],
   no_data: ["بدون داده", "neutral"],
 };
 export const ZONE_FA = { ob: "اوردربلاک", fvg: "FVG", sd: "عرضه/تقاضا", sr: "حمایت/مقاومت", sweep: "جمع‌آوری نقدینگی", bos: "پولبک BOS" };

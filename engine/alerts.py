@@ -30,6 +30,7 @@ EVENT_FA = {
     "loss": ("🛑", "حد ضرر خورد"),
     "be": ("⚖️", "سربه‌سر پس از TP1"),
     "missed": ("⏭", "باطل شد: قیمت قبل از ورود به TP1 رسید"),
+    "invalid": ("✖️", "باطل شد: حد ضرر قبل از تأیید ورود خورد"),
     "expired": ("⌛", "منقضی شد (بدون ورود)"),
     "closed_time": ("⏱", "بسته شد (پایان زمان نگه‌داری)"),
 }
@@ -81,6 +82,11 @@ def _sym(s: dict) -> str:
 def format_event(ev: dict) -> str:
     s = ev["signal"]
     ico, txt = EVENT_FA.get(ev["type"], ("ℹ️", ev["type"]))
+    if s.get("entry_mode") == "confirm":
+        if ev["type"] == "active":
+            txt = f"ورود تأیید شد (کندل M15 بیرون از ناحیه بسته شد) در {_p(s.get('fill_price'), s.get('decimals', 2))}"
+        elif ev["type"] == "zone":
+            txt = "قیمت ناحیه را لمس کرد — منتظر بسته شدن کندل M15 بیرون از لبه ناحیه بمانید (هنوز وارد نشوید)"
     dec = s.get("decimals", 2)
     unit = " تومان" if s.get("kind") == "iran" else ""
     lines = [f"{ico} <b>{_sym(s)}</b> — {txt}",

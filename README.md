@@ -25,6 +25,14 @@
 - **ابزارهای معامله‌گر:** بینش هوشمند از معاملات ثبت‌شده (ساعت، نماد، نوع ستاپ، هم‌جهت/خلاف سیگنال)، ردیاب حد زیان روزانه/هفتگی با هشدار، محاسبه حجم با سرمایه تومانی و تبدیل ریسک دلاری به تومان، و نمای **چند تایم‌فریمی** چارت.
 - **طراحی تازه:** پوسته تیره/روشن، کارت‌های یکدست، جزئیات بازشونده، «امروز در یک نگاه»، کشیدن برای تازه‌سازی.
 
+### قوانین v3 (بهینه‌سازی مبتنی بر داده، آذر ۱۴۰۵)
+- **هزینه‌های واقعی** از همه نتایج بک‌تست و کارنامه زنده کم می‌شود: کریپتو ۰٫۱۴٪ رفت‌وبرگشت، فارکس/طلا اسپرد هر جفت، ایران ۱٫۵٪ (طلا/سکه/مثقال) و ۰٫۸٪ (دلار).
+- **روش:** همه ستاپ‌های کاندید ۲ سال اخیر با موتور زنده ساخته شد؛ قوانین فقط روی داده قدیمی‌تر (داخل نمونه) انتخاب و روی **۲۴۰ روز اخیر (خارج از نمونه)** آزموده شد. فقط تغییری پذیرفته شد که انتظار خارج از نمونه را بهتر کند.
+- **پذیرفته شد:** ورود تأییدی برای کریپتو (لمس ناحیه + بسته شدن کندل M15 بیرون از لبه ناحیه)، حذف اسکالپ از انتشار، سقف هزینه ۰٫۲R، فیلتر نوسان (ATR در صدک ≥۴۰)، جایگزینی امتیاز R:R با «کارایی هزینه» در امتیاز، آستانه کریپتو ۵۵ / فارکس و ایران ۷۰، ایران فقط خرید.
+- **رد شد:** فیلتر سشن، الزام هم‌جهتی تایم‌فریم‌ها، خروج نیمی در ۱R/سربه‌سر در ۱R/تریلینگ، ورود تأییدی برای فارکس، فیلتر ناحیه دست‌نخورده، ADX/شیب EMA، فیلتر RSI اشباع، آستانه بالاتر کریپتو.
+- ستاپ‌هایی که از قوانین رد می‌شوند در بخش «زیر نظر» با دلیل نمایش داده می‌شوند. تب بک‌تست جدول «قبل و بعد» (v2 بدون/با هزینه و v3) را برای داخل و خارج از نمونه نشان می‌دهد.
+- صادقانه: لبه آماری کوچک است و نمونه خارج از نمونه محدود؛ ستاپ‌های روزانه ایران با اسپرد واقعی در هیچ ترکیبی مثبت نشدند.
+
 ### راه‌اندازی هشدار تلگرام
 1. در تلگرام به **@BotFather** پیام دهید، `/newbot` را بفرستید و توکن ربات را بگیرید.
 2. ربات خود را باز کنید و **Start** را بزنید.
@@ -67,7 +75,9 @@ engine/            Python 3.11 analysis engine (run by GitHub Actions)
   review.py        daily self-review, rolling 7/30-day accuracy, lessons, bounded score feedback
                    (seeded from backtest stats until live samples suffice)
   iran.py          v2: tgju.org live quotes + daily history (toman), market hours, coin bubble / 18k premium
-  backtest.py      v2: walk-forward backtest of the live rules → data/backtest.json
+  backtest.py      v3: 2-year replay, v2 vs v3 rules, costs, in-sample / out-of-sample split → data/backtest.json
+  rules.py         v3: publishing gates per market (entry mode, cost cap, ATR percentile, long-only Iran)
+  costs.py         v3: round-trip cost model (crypto fees+slippage, FX spreads, Iranian dealer spread)
   alerts.py        v2: optional Telegram alerts, deduped via data/alerts_state.json
   run.py           `python -m engine.run analyze | track | backtest [--days N]`
 tests/             pytest on synthetic data (structure, BOS/CHoCH, FVG, OB, sweeps, scoring, tracker, review)

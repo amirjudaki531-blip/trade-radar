@@ -23,6 +23,7 @@ from .ta import zones as zn
 from .ta.zones import asian_range
 from .tracker import simulate, journal, OPEN
 from . import review as rv
+from . import rules as rl
 
 log = logging.getLogger("engine")
 ROOT = Path(__file__).resolve().parent.parent
@@ -436,28 +437,8 @@ def correlation_warnings(pub: list[dict], mutate: bool = True) -> list[dict]:
 
 
 def select(cands: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Per symbol: publish best qualifying setup per style in a single direction."""
-    pub, near = [], []
-    by_sym: dict[str, list[dict]] = {}
-    for c in cands:
-        by_sym.setdefault(c["symbol"], []).append(c)
-    for sym, lst in by_sym.items():
-        lst.sort(key=lambda c: (-c["score"], -c["rr"]))
-        ok = [c for c in lst if c["score"] >= MIN_SCORE and c["rr"] >= MIN_RR]
-        if ok:
-            d = ok[0]["direction"]
-            styles = set()
-            for c in ok:
-                if c["direction"] == d and c["style"] not in styles:
-                    pub.append(c)
-                    styles.add(c["style"])
-        else:
-            nr = [c for c in lst if NEAR_MIN_SCORE <= c["score"] < MIN_SCORE and c["rr"] >= NEAR_MIN_RR]
-            if nr:
-                near.append(nr[0])
-    pub.sort(key=lambda c: -c["score"])
-    near.sort(key=lambda c: -c["score"])
-    return pub, near
+    """Per symbol: publish best qualifying setup per style in a single direction (rules v3 gates)."""
+    return rl.select(cands)
 
 
 def market_mood(fng, dom, summaries, dxy_total):
@@ -619,10 +600,10 @@ def analyze(skip_track=False):
         "mood": market_mood(fng, dom, summaries, dxy["total"] if dxy else None),
         "setups": final, "open_signals": open_sigs, "near": near, "symbols": summaries,
         "high_impact_upcoming": upcoming, "iran": ir_section, "correlation": corr, "recent_closed": recent_closed,
-        "version": 2,
+        "version": 3, "rules_version": rl.RULES_VERSION, "rules": rl.describe(),
         "review_summary": {"date": review["yesterday"]["date"], "lessons": review["lessons"][:3]} if review else None, "sources": status,
         "stats": {"candidates": len(cands), "published": len(final), "runtime_s": round(time.time() - t_start, 1)},
-        "thresholds": {"min_score": MIN_SCORE, "min_rr": MIN_RR},
+        "thresholds": {"min_score": MIN_SCORE, "min_rr": MIN_RR, "by_market": {k: v["min_score"] for k, v in rl.RULES.items()}},
     }
     save_json(DATA / "report.json", report)
     try:
@@ -717,7 +698,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["analyze", "track", "backtest"])
-    ap.add_argument("--days", type=int, default=365)
+    ap.add_argument("--days", type=int, default=730)
     a = ap.parse_args()
     if a.cmd == "analyze":
         analyze()

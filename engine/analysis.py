@@ -13,6 +13,8 @@ from .ta import indicators as ind
 from .ta import structure as st
 from .ta import zones as zn
 from .ta import candles as cd
+from .costs import cost_r as _cost_r, cost_points
+from . import rules as _rules
 
 TF_SEC = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
 SWING_PARAMS = {"15m": (2, 2, 0.6), "1h": (3, 3, 0.75), "4h": (3, 3, 0.75), "1d": (2, 2, 0.75), "1w": (2, 2, 0.75)}
@@ -308,10 +310,17 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
     rr_pts = 7 if best_rr >= 3 else 5 if best_rr >= 2.5 else 4 if best_rr >= 2 else 2 if best_rr >= 1.5 else 0
     if obstacle is not None:
         rr_pts = max(0, rr_pts - 2)
+    # v3: the R:R points (anti-correlated with net outcome in the walk-forward study) are replaced by
+    # cost-efficiency points (round-trip cost as a fraction of the stop distance)
+    c_r = _cost_r(symbol, kind, entry, sl)
+    cost_pts = cost_points(c_r)
     breakdown = {"htf_bias": round(htf_pts, 1), "structure": round(struct_pts, 1), "zone": round(zone_pts, 1),
                  "liquidity": round(liq_pts, 1), "trigger": round(trig_pts, 1),
-                 "confirmation": round(conf_pts, 1), "rr": round(rr_pts, 1)}
+                 "confirmation": round(conf_pts, 1), "cost": round(cost_pts, 1)}
     technical = round(sum(breakdown.values()), 1)
+    technical_v2 = round(technical - cost_pts + rr_pts, 1)
+    a_hist = te["atr"].iloc[-200:]
+    atr_pct = float((a_hist < a_hist.iloc[-1]).mean() * 100) if len(a_hist) else None
 
     # ---- reasons (Persian)
     reasons = []
@@ -354,7 +363,7 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
     rd = lambda x: round(float(x), dec)  # noqa: E731
     inval = (f"بسته شدن کندل {TF_FA[entry_tf]} {'زیر' if sgn>0 else 'بالای'} {rd(sl)} یا "
              f"عدم فعال شدن تا زمان انقضا")
-    return {
+    return _rules.prepare({
         "symbol": symbol, "kind": kind, "direction": direction, "direction_fa": DIR_FA[direction],
         "style": style, "timeframe": TF_FA[entry_tf], "trigger_tf": TF_FA[trig_tf],
         "entry_low": rd(lo), "entry_high": rd(hi), "entry": rd(entry), "sl": rd(sl),
@@ -364,4 +373,6 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
         ("in_zone" if trig["in_zone"] else "waiting"),
         "price_at_creation": rd(now_price), "invalidation": inval, "reasons": reasons,
         "technical": technical, "breakdown": breakdown, "decimals": dec,
-    }
+        "technical_v2": technical_v2, "rr_points_v2": round(rr_pts, 1), "cost_r": round(c_r, 3),
+        "atr_pct": round(atr_pct, 1) if atr_pct is not None else None,
+    })
