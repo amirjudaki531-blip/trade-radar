@@ -338,6 +338,13 @@ def analyze(skip_track=False):
         dup = next((h for h in sigs if h["symbol"] == s["symbol"] and h["direction"] == s["direction"]
                     and h["style"] == s["style"] and h["status"] in OPEN
                     and h["entry_low"] <= s["entry_high"] and s["entry_low"] <= h["entry_high"]), None)
+        if dup and dup["status"] == "pending":
+            # same idea re-confirmed before any fill: refresh the order with today's levels
+            keep_id = dup["id"]
+            dup.clear()
+            dup.update({**s, "id": keep_id, "status": "pending", "refreshed": True})
+            final.append(dup)
+            continue
         if dup:
             dup["still_valid_at"] = now_ts
             final.append({**dup, "carried": True})
