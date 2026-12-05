@@ -66,7 +66,8 @@ export class RadarChart {
       for (const o of tfData.sd || []) z.push({ t: zt(o.t), top: o.top, bottom: o.bottom, fill: o.dir === "bull" ? "rgba(56,189,248,.10)" : "rgba(245,165,36,.10)", stroke: o.dir === "bull" ? "rgba(56,189,248,.4)" : "rgba(245,165,36,.4)", label: o.dir === "bull" ? "D" : "S" });
     }
     if (setup) {
-      z.push({ t: zt(setup.created_ts - 6 * 3600), top: setup.entry_high, bottom: setup.entry_low, fill: "rgba(56,189,248,.22)", stroke: "#38bdf8", label: "ENTRY", strong: true });
+      const st = bars.length ? bars[Math.max(0, bars.length - 30)].time : first;
+      z.push({ t: Math.min(st, zt(setup.created_ts)), top: setup.entry_high, bottom: setup.entry_low, fill: "rgba(56,189,248,.22)", stroke: "#38bdf8", label: "ENTRY", strong: true });
       addLine(setup.sl, "#f04747", "SL", 0, 2);
       addLine(setup.tp1, "#22c55e", "TP1", 0, 2);
       addLine(setup.tp2, "#16a34a", "TP2", 2, 2);
