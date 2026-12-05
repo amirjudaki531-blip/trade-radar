@@ -1,0 +1,13 @@
+name: Probe Iran sources
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe tgju and fallbacks
+        run: |
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+          for u in https://call1.tgju.org/ajax.json https://call2.tgju.org/ajax.json https://api.tgju.org/v1/market/indicator/summary-table-data/geram18 https://api.tgju.org/v1/market/indicator/summary-table-data/price_dollar_rl https://www.tgju.org/ ; do
+            code=$(curl -s -m 25 -A "$UA" -o /tmp/o -w "%{http_code} %{size_download} %{time_total}" "$u"); echo "$u -> $code"; head -c 200 /tmp/o; echo; done
