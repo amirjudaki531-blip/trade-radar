@@ -1,0 +1,172 @@
+// Lightweight Charts wrapper with a canvas overlay for zones (entry, OB, FVG, S/D).
+const TEH_OFFSET = 12600; // Asia/Tehran = UTC+03:30 (no DST)
+const LW = () => window.LightweightCharts;
+
+export class RadarChart {
+  constructor(host) {
+    this.host = host;
+    host.innerHTML = `<div class="lw"></div><canvas class="zones"></canvas><div class="legend"></div>`;
+    this.el = host.querySelector(".lw");
+    this.canvas = host.querySelector("canvas.zones");
+    this.legend = host.querySelector(".legend");
+    this.zones = [];
+    this.priceLines = [];
+    this.chart = LW().createChart(this.el, {
+      autoSize: true,
+      layout: { background: { type: "solid", color: "#0f1520" }, textColor: "#8d9bb2", fontFamily: "Vazirmatn, system-ui", fontSize: 11 },
+      grid: { vertLines: { color: "rgba(34,48,71,.45)" }, horzLines: { color: "rgba(34,48,71,.45)" } },
+      rightPriceScale: { borderColor: "#223047", scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: { borderColor: "#223047", timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 7 },
+      crosshair: { mode: 0 },
+      handleScale: { axisPressedMouseMove: { time: true, price: true } },
+    });
+    this.candles = this.chart.addCandlestickSeries({
+      upColor: "#22c55e", downColor: "#f04747", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#f04747",
+    });
+    const line = (color, w = 1) => this.chart.addLineSeries({ color, lineWidth: w, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    this.ema = { ema20: line("#38bdf8"), ema50: line("#f5a524"), ema200: line("#a78bfa", 2) };
+    const redraw = () => requestAnimationFrame(() => this.drawZones());
+    this.chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
+    this.ro = new ResizeObserver(redraw);
+    this.ro.observe(host);
+    this.chart.subscribeCrosshairMove((p) => this.updateLegend(p));
+  }
+
+  setData(tfData, opts) {
+    const { decimals, show, levels, setup, symbol, tfName } = opts;
+    this.dec = decimals; this.symbol = symbol; this.tfName = tfName;
+    const prec = { type: "price", precision: decimals, minMove: 1 / 10 ** decimals };
+    this.candles.applyOptions({ priceFormat: prec });
+    const bars = tfData.candles.map((c) => ({ time: c[0] + TEH_OFFSET, open: c[1], high: c[2], low: c[3], close: c[4] }));
+    this.bars = bars;
+    this.candles.setData(bars);
+    for (const k of Object.keys(this.ema)) {
+      const data = show.ema ? (tfData.ema[k] || []).map(([t, v]) => ({ time: t + TEH_OFFSET, value: v })) : [];
+      this.ema[k].setData(data);
+    }
+    // price lines
+    this.priceLines.forEach((pl) => this.candles.removePriceLine(pl));
+    this.priceLines = [];
+    const addLine = (price, color, title, style = 0, width = 1) =>
+      this.priceLines.push(this.candles.createPriceLine({ price, color, lineWidth: width, lineStyle: style, axisLabelVisible: true, title }));
+    if (show.sr && levels) for (const l of levels) addLine(l.p, "rgba(141,155,178,.55)", "", 2, 1);
+    // zones
+    const first = bars.length ? bars[0].time : 0;
+    const z = [];
+    const zt = (t) => Math.max(first, t + TEH_OFFSET);
+    if (show.zones) {
+      for (const o of tfData.ob || []) z.push({ t: zt(o.t), top: o.top, bottom: o.bottom, fill: o.dir === "bull" ? "rgba(34,197,94,.13)" : "rgba(240,71,71,.13)", stroke: o.dir === "bull" ? "rgba(34,197,94,.55)" : "rgba(240,71,71,.55)", label: "OB" });
+      for (const o of tfData.fvg || []) z.push({ t: zt(o.t), top: o.top, bottom: o.bottom, fill: "rgba(139,92,246,.12)", stroke: "rgba(139,92,246,.45)", label: "FVG", dash: true });
+      for (const o of tfData.sd || []) z.push({ t: zt(o.t), top: o.top, bottom: o.bottom, fill: o.dir === "bull" ? "rgba(56,189,248,.10)" : "rgba(245,165,36,.10)", stroke: o.dir === "bull" ? "rgba(56,189,248,.4)" : "rgba(245,165,36,.4)", label: o.dir === "bull" ? "D" : "S" });
+    }
+    if (setup) {
+      z.push({ t: zt(setup.created_ts - 6 * 3600), top: setup.entry_high, bottom: setup.entry_low, fill: "rgba(56,189,248,.22)", stroke: "#38bdf8", label: "ENTRY", strong: true });
+      addLine(setup.sl, "#f04747", "SL", 0, 2);
+      addLine(setup.tp1, "#22c55e", "TP1", 0, 2);
+      addLine(setup.tp2, "#16a34a", "TP2", 2, 2);
+      addLine(setup.entry, "#38bdf8", "Entry", 1, 1);
+    }
+    this.zones = z;
+    // markers
+    const m = [];
+    if (show.structure) {
+      for (const s of tfData.swings || []) {
+        if (!s.label) continue;
+        m.push({ time: s.t + TEH_OFFSET, position: s.type === "H" ? "aboveBar" : "belowBar", color: s.label.startsWith("H") && s.type === "H" || s.label === "HL" ? "#22c55e" : "#f04747", shape: "circle", size: 0.1, text: s.label });
+      }
+      for (const e of tfData.events || []) {
+        m.push({ time: e.t + TEH_OFFSET, position: e.dir === "bull" ? "belowBar" : "aboveBar", color: e.type === "CHoCH" ? "#f5a524" : "#38bdf8", shape: e.dir === "bull" ? "arrowUp" : "arrowDown", text: e.type });
+      }
+    }
+    m.sort((a, b) => a.time - b.time);
+    this.candles.setMarkers(m.filter((x) => x.time >= first));
+    this.fit(setup);
+    this.updateLegend(null);
+    requestAnimationFrame(() => this.drawZones());
+  }
+
+  fit(setup) {
+    const n = this.bars.length;
+    const show = Math.min(n, window.innerWidth < 600 ? 90 : 160);
+    this.chart.timeScale().setVisibleLogicalRange({ from: n - show, to: n + 6 });
+    if (setup) {
+      // make sure entry/SL/TP are inside the visible price range
+      const lo = Math.min(setup.sl, setup.tp2, setup.entry_low), hi = Math.max(setup.sl, setup.tp2, setup.entry_high);
+      this.candles.applyOptions({ autoscaleInfoProvider: (orig) => {
+        const r = orig();
+        if (!r) return r;
+        return { priceRange: { minValue: Math.min(r.priceRange.minValue, lo), maxValue: Math.max(r.priceRange.maxValue, hi) } };
+      } });
+    } else {
+      this.candles.applyOptions({ autoscaleInfoProvider: undefined });
+    }
+  }
+
+  drawZones() {
+    const c = this.canvas, host = this.host;
+    const dpr = window.devicePixelRatio || 1;
+    const w = host.clientWidth, h = host.clientHeight;
+    if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; c.style.width = w + "px"; c.style.height = h + "px"; }
+    const ctx = c.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const ps = this.chart.priceScale("right").width();
+    const right = w - ps;
+    const ts = this.chart.timeScale();
+    for (const z of this.zones) {
+      let x1 = ts.timeToCoordinate(z.t);
+      if (x1 === null) {
+        const vr = ts.getVisibleRange();
+        if (vr && z.t > vr.to) continue;
+        x1 = 0;
+      }
+      const y1 = this.candles.priceToCoordinate(z.top), y2 = this.candles.priceToCoordinate(z.bottom);
+      if (y1 === null || y2 === null) continue;
+      const top = Math.min(y1, y2), ht = Math.max(2, Math.abs(y2 - y1));
+      if (x1 >= right) continue;
+      ctx.fillStyle = z.fill;
+      ctx.fillRect(x1, top, right - x1, ht);
+      ctx.strokeStyle = z.stroke; ctx.lineWidth = z.strong ? 1.5 : 1;
+      ctx.setLineDash(z.dash ? [4, 3] : []);
+      ctx.strokeRect(x1 + 0.5, top + 0.5, right - x1 - 1, ht - 1);
+      ctx.setLineDash([]);
+      ctx.fillStyle = z.stroke; ctx.font = `${z.strong ? 700 : 600} 10px Vazirmatn, system-ui`;
+      if (ht >= 10) ctx.fillText(z.label, Math.max(x1 + 4, 4), top + Math.min(ht - 2, 11));
+    }
+  }
+
+  updateLegend(p) {
+    const b = p && p.seriesData ? p.seriesData.get(this.candles) : null;
+    const bar = b || (this.bars && this.bars[this.bars.length - 1]);
+    if (!bar) { this.legend.innerHTML = ""; return; }
+    const f = (v) => Number(v).toFixed(this.dec);
+    const ch = ((bar.close - bar.open) / bar.open) * 100;
+    this.legend.innerHTML = `<b>${this.symbol}</b> · ${this.tfName}<br>O ${f(bar.open)} H ${f(bar.high)} L ${f(bar.low)} C <span style="color:${ch >= 0 ? "#22c55e" : "#f04747"}">${f(bar.close)}</span>`;
+  }
+
+  destroy() { this.ro.disconnect(); this.chart.remove(); }
+}
+
+export function lineChart(host, points, { color = "#38bdf8", height = 200, baseline = 0 } = {}) {
+  host.innerHTML = "";
+  host.style.height = height + "px";
+  const chart = LW().createChart(host, {
+    autoSize: true,
+    layout: { background: { type: "solid", color: "transparent" }, textColor: "#8d9bb2", fontFamily: "Vazirmatn, system-ui", fontSize: 11 },
+    grid: { vertLines: { visible: false }, horzLines: { color: "rgba(34,48,71,.45)" } },
+    rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: false },
+    handleScroll: false, handleScale: false, crosshair: { mode: 0 },
+  });
+  const s = chart.addBaselineSeries({
+    baseValue: { type: "price", price: baseline }, lineWidth: 2,
+    topLineColor: "#22c55e", topFillColor1: "rgba(34,197,94,.25)", topFillColor2: "rgba(34,197,94,.02)",
+    bottomLineColor: "#f04747", bottomFillColor1: "rgba(240,71,71,.02)", bottomFillColor2: "rgba(240,71,71,.25)",
+    priceFormat: { type: "price", precision: 2, minMove: 0.01 },
+  });
+  // ensure strictly increasing times
+  let last = 0;
+  const data = points.map((p) => { const t = Math.max(p.t + TEH_OFFSET, last + 1); last = t; return { time: t, value: p.v }; });
+  s.setData(data);
+  chart.timeScale().fitContent();
+  return chart;
+}
