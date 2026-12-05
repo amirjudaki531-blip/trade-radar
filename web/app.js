@@ -160,6 +160,7 @@ function setupCard(s, compact = false) {
 </article>`;
 }
 function bar(label, v, max, suffix = "") {
+  if (v === null || v === undefined) return `<div class="bar"><span class="muted">${label}</span><div class="track"></div><span class="val">—</span></div>`;
   const pct = Math.max(0, Math.min(100, (Math.abs(v) / max) * 100));
   return `<div class="bar"><span class="muted">${label}</span><div class="track"><div class="fill ${v < 0 ? "neg" : ""}" style="width:${pct}%"></div></div><span class="val num">${digits(typeof v === "number" ? +v.toFixed(1) : v)}${suffix}</span></div>`;
 }
@@ -272,7 +273,7 @@ async function renderChart(el) {
     const si = symInfo(c.symbol);
     $("#chartInfo").innerHTML = setup ? setupCard(setup, true) : si ? `<div class="card" style="margin-top:12px"><div class="row between"><b class="sym">${symLabel(si.symbol)}</b><span class="num bold">${fmt(si.price, si.decimals)}</span></div>
       <div class="row wrap" style="gap:4px;margin-top:8px">${Object.entries(si.bias || {}).map(([k, v]) => `<span class="tfb ${v}">${k} ${BIAS_FA[v]}</span>`).join("")}</div>
-      <div class="muted small" style="margin-top:8px">حمایت: <span class="num">${fmt(si.support, si.decimals)}</span> · مقاومت: <span class="num">${fmt(si.resistance, si.decimals)}</span> · RSI(H1): <span class="num">${fmt(si.rsi_h1, 1)}</span></div>
+      <div class="muted small" style="margin-top:8px">حمایت: <span class="num">${fmt(si.support, si.decimals)}</span> · مقاومت: <span class="num">${fmt(si.resistance, si.decimals)}</span> · <span class="en">RSI(H1)</span>: <span class="num">${fmt(si.rsi_h1, 1)}</span></div>
       ${si.note ? `<div class="note" style="margin:8px 0 0">${esc(si.note)}</div>` : ""}</div>` : "";
   } catch (e) {
     $("#chartBox").innerHTML = `<div class="empty" style="padding-top:120px">داده چارت در دسترس نیست</div>`;
@@ -487,7 +488,7 @@ function renderReview(el) {
   <h2 class="section">درس‌های امروز</h2>
   <div class="card">${(rv.lessons || []).map((l) => `<div class="lesson"><span>💡</span><span>${isoNums(digits(esc(l)))}</span></div>`).join("")}</div>
   <h2 class="section">دقت بایاس دیروز <span class="muted">جهت حرکت ۲۴ ساعت بعد</span></h2>
-  <div class="card"><div class="bars">${Object.entries(y.bias_by_tf).map(([tf, v]) => bar(tf + (v.n ? ` (${digits(v.n)})` : ""), v.accuracy ?? 0, 100, v.accuracy != null ? "%" : "")).join("")}</div>
+  <div class="card"><div class="bars">${Object.entries(y.bias_by_tf).map(([tf, v]) => bar(tf + (v.n ? ` (${digits(v.n)})` : ""), v.accuracy, 100, "%")).join("")}</div>
   ${(y.bias_items || []).length ? `<details class="more"><summary>جزئیات بایاس‌ها ▾</summary><div class="table-wrap"><table class="t"><thead><tr><th>نماد</th><th>TF</th><th>بایاس</th><th>حرکت</th><th>نتیجه</th></tr></thead><tbody>
     ${y.bias_items.map((b) => `<tr><td class="sym">${symLabel(b.symbol)}</td><td>${b.tf}</td><td><span class="tfb ${b.bias}">${BIAS_FA[b.bias]}</span></td><td class="num ${cls(b.move_pct)}">${b.move_pct != null ? fmtPct(b.move_pct) : "—"}</td><td>${{ correct: pill("درست", "good"), wrong: pill("غلط", "bad"), flat: pill("بی‌حرکت"), pending: pill("در انتظار"), no_data: pill("بدون داده") }[b.result] || b.result}</td></tr>`).join("")}
   </tbody></table></div></details>` : ""}</div>
@@ -498,7 +499,7 @@ function renderReview(el) {
   <div class="card">
     <div class="seg" id="rvDim" style="margin-bottom:10px">${Object.entries(DIM_FA).map(([k, t]) => `<button data-k="${k}" class="${UI.rvDim === k ? "on" : ""}">${t}</button>`).join("")}</div>
     ${Object.keys(cats).length ? `<div class="bars">${Object.entries(cats).sort((a, b) => (b[1].win_rate ?? -1) - (a[1].win_rate ?? -1)).map(([k, v]) =>
-      `<div>${bar(catLabel(UI.rvDim, k), v.win_rate ?? 0, 100, v.win_rate != null ? "%" : "")}<div class="xs dim" style="margin:-2px 104px 4px 0">${digits(v.resolved)} بسته از ${digits(v.n)} · میانگین ${fmtR(v.avg_r)} · فعال‌شدن ${v.trigger_rate != null ? digits(v.trigger_rate) + "%" : "—"}</div></div>`).join("")}</div>`
+      `<div>${bar(catLabel(UI.rvDim, k), v.win_rate, 100, "%")}<div class="xs dim" style="margin:-2px 104px 4px 0">${digits(v.resolved)} بسته از ${digits(v.n)} · میانگین ${fmtR(v.avg_r)} · فعال‌شدن ${v.trigger_rate != null ? digits(v.trigger_rate) + "%" : "—"}</div></div>`).join("")}</div>`
       : `<div class="empty">در این بازه داده‌ای نیست.</div>`}
     <div class="sep"></div>
     <div class="row between small"><span>کل ستاپ‌ها</span><span class="num">${digits(w.setups?.resolved ?? 0)} بسته · برد ${w.setups?.win_rate != null ? digits(w.setups.win_rate) + "%" : "—"} · ${fmtR(w.setups?.avg_r)}</span></div>

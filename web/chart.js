@@ -54,6 +54,12 @@ export class RadarChart {
     const first = bars.length ? bars[0].time : 0;
     const z = [];
     const zt = (t) => Math.max(first, t + TEH_OFFSET);
+    const recent = bars.slice(-120);
+    const rLo = Math.min(...recent.map((b) => b.low)), rHi = Math.max(...recent.map((b) => b.high));
+    const lastC = bars.length ? bars[bars.length - 1].close : 0;
+    const near = (arr, n) => (arr || []).filter((o) => o.top >= rLo && o.bottom <= rHi)
+      .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - lastC) - Math.abs((b.top + b.bottom) / 2 - lastC)).slice(0, n);
+    tfData = { ...tfData, ob: near(tfData.ob, 3), fvg: near(tfData.fvg, 3), sd: near(tfData.sd, 2) };
     if (show.zones) {
       for (const o of tfData.ob || []) z.push({ t: zt(o.t), top: o.top, bottom: o.bottom, fill: o.dir === "bull" ? "rgba(34,197,94,.13)" : "rgba(240,71,71,.13)", stroke: o.dir === "bull" ? "rgba(34,197,94,.55)" : "rgba(240,71,71,.55)", label: "OB" });
       for (const o of tfData.fvg || []) z.push({ t: zt(o.t), top: o.top, bottom: o.bottom, fill: "rgba(139,92,246,.12)", stroke: "rgba(139,92,246,.45)", label: "FVG", dash: true });
@@ -79,7 +85,8 @@ export class RadarChart {
       }
     }
     m.sort((a, b) => a.time - b.time);
-    this.candles.setMarkers(m.filter((x) => x.time >= first));
+    const cutoff = bars.length > 100 ? bars[bars.length - 100].time : first;
+    this.candles.setMarkers(m.filter((x) => x.time >= cutoff));
     this.fit(setup);
     this.updateLegend(null);
     requestAnimationFrame(() => this.drawZones());
