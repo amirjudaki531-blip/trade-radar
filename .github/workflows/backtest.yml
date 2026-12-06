@@ -3,6 +3,7 @@ name: Backtest
 on:
   schedule:
     - cron: "0 2 * * 5"     # weekly, Friday 05:30 Tehran
+    - cron: "30 2 1 * *"    # monthly walk-forward re-run, 1st of the month 06:00 Tehran
   workflow_dispatch:
     inputs:
       days:

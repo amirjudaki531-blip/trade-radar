@@ -37,8 +37,8 @@ STORE_D1 = 200
 # Setup lifetime (hours) for the pending limit order and max holding after fill
 # v2: unfilled limits auto-expire (intraday 24h, swing 72h); scalp 4h; Iranian daily 120h
 # (5 calendar days, because the Iranian market is shut on Friday and half-day Thursday)
-EXPIRY_HOURS = {"intraday": 24, "swing": 72, "scalp": 4, "daily": 120}
-MAX_HOLD_HOURS = {"intraday": 48, "swing": 168, "scalp": 8, "daily": 480}
+EXPIRY_HOURS = {"intraday": 24, "swing": 72, "scalp": 4, "daily": 120, "trend": 4}
+MAX_HOLD_HOURS = {"intraday": 48, "swing": 168, "scalp": 8, "daily": 480, "trend": 720}
 
 FUNDING_CROWDED = 0.0003   # 0.03% per 8h
 FNG_EXTREME_GREED = 80

@@ -68,15 +68,12 @@ def fundamental(setup: dict, ctx: dict, now_ts: int, expires_ts: int) -> tuple[f
         if f is None:
             notes.append("نرخ فاندینگ در دسترس نبود")
         else:
+            # v4: no score penalty — in the 2-year Binance funding history the crowded side of our setups
+            # did better, not worse (rank-IC +0.10 in-sample / +0.12 out-of-sample); kept as information only.
             if sgn > 0 and f >= FUNDING_CROWDED:
-                br["funding"] = -5.0
-                warn.append(f"فاندینگ مثبت بالا ({f*100:.3f}%) — سمت خرید شلوغ است")
+                notes.append(f"فاندینگ مثبت بالا ({f*100:.3f}%) — سمت خرید شلوغ است (در قوانین v4 فقط اطلاع؛ کسر امتیاز ندارد)")
             elif sgn < 0 and f <= -FUNDING_CROWDED:
-                br["funding"] = -5.0
-                warn.append(f"فاندینگ منفی شدید ({f*100:.3f}%) — سمت فروش شلوغ است")
-            oi = der.get("oi_change_24h")
-            if br["funding"] < 0 and oi is not None and oi > 0.10:
-                br["funding"] -= 2.0
+                notes.append(f"فاندینگ منفی شدید ({f*100:.3f}%) — سمت فروش شلوغ است (در قوانین v4 فقط اطلاع؛ کسر امتیاز ندارد)")
         sq = der.get("squeeze")
         if sq == "longsqueeze" and sgn > 0:
             br["positioning"] = -4.0

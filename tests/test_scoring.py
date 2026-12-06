@@ -35,8 +35,10 @@ def test_dxy_against_eurusd_long():
 def test_crowded_funding_and_extreme_greed():
     ctx = {"calendar": [], "dxy_total": 0, "fng": {"value": 88},
            "derivs": {"BTCUSDT": {"funding": 0.0006, "oi_change_24h": 0.2}}}
-    pts, br, _, _ = fundamental(_setup(symbol="BTCUSDT", kind="crypto"), ctx, NOW, NOW + 86400)
-    assert br["funding"] == -7 and br["sentiment"] == -5 and pts == 13
+    pts, br, _, notes = fundamental(_setup(symbol="BTCUSDT", kind="crypto"), ctx, NOW, NOW + 86400)
+    # v4: crowded funding is information only (no penalty); extreme greed still costs 5 points
+    assert br["funding"] == 0 and br["sentiment"] == -5 and pts == 20
+    assert any("فاندینگ" in n for n in notes)
 
 
 def test_missing_data_is_noted_not_penalized():

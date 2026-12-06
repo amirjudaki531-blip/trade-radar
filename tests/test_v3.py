@@ -20,21 +20,21 @@ def test_cost_model_and_points():
 def _c(**kw):
     s = {"symbol": "BTCUSDT", "kind": "crypto", "direction": "long", "style": "swing", "score": 60, "rr": 2.4,
          "cost_r": 0.1, "atr_pct": 55, "entry_low": 99, "entry_high": 101, "entry": 100, "sl": 97, "tp1": 106,
-         "tp2": 110}
+         "tp2": 110, "momentum": {"count": 4}}
     s.update(kw)
     return s
 
 
 def test_v3_gates():
-    assert rules.blockers(_c()) == []
-    assert rules.blockers(_c(style="scalp"))                      # scalp no longer published
-    assert rules.blockers(_c(cost_r=0.35))                        # cost too large vs stop
-    assert rules.blockers(_c(atr_pct=20))                         # low volatility
-    assert rules.blockers(_c(symbol="IR_SEKEE", kind="iran", style="daily", direction="short", score=80, atr_pct=None))
-    assert not rules.blockers(_c(symbol="IR_SEKEE", kind="iran", style="daily", score=80, cost_r=0.2, atr_pct=None))
-    assert rules.publishable(_c()) and not rules.publishable(_c(score=54))      # crypto threshold 55
-    assert not rules.publishable(_c(symbol="EURUSD", kind="forex", score=65))   # forex threshold 70
-    assert rules.publishable(_c(symbol="EURUSD", kind="forex", score=72))
+    assert rules.blockers(_c(), version="v3") == []
+    assert rules.blockers(_c(style="scalp"), version="v3")                      # scalp no longer published
+    assert rules.blockers(_c(cost_r=0.35), version="v3")                        # cost too large vs stop
+    assert rules.blockers(_c(atr_pct=20), version="v3")                         # low volatility
+    assert rules.blockers(_c(symbol="IR_SEKEE", kind="iran", style="daily", direction="short", score=80, atr_pct=None), version="v3")
+    assert not rules.blockers(_c(symbol="IR_SEKEE", kind="iran", style="daily", score=80, cost_r=0.2, atr_pct=None), version="v3")
+    assert rules.publishable(_c(), version="v3") and not rules.publishable(_c(score=54), version="v3")      # crypto threshold 55
+    assert not rules.publishable(_c(symbol="EURUSD", kind="forex", score=65), version="v3")   # forex threshold 70
+    assert rules.publishable(_c(symbol="EURUSD", kind="forex", score=72), version="v3")
 
 
 def test_v3_select_publishes_and_explains_watch_items():
@@ -48,7 +48,7 @@ def test_v3_select_publishes_and_explains_watch_items():
 
 def test_prepare_sets_entry_mode_by_market():
     s = rules.prepare(_c())
-    assert s["entry_mode"] == "confirm" and s["confirm_level"] == 101 and s["rules_version"] == "v3"
+    assert s["entry_mode"] == "confirm" and s["confirm_level"] == 101 and s["rules_version"] == "v4"
     assert abs(s["cost_price"] - 0.14) < 1e-9
     f = rules.prepare(_c(symbol="EURUSD", kind="forex"))
     assert f["entry_mode"] == "limit" and "confirm_level" not in f

@@ -15,6 +15,7 @@ from .ta import zones as zn
 from .ta import candles as cd
 from .costs import cost_r as _cost_r, cost_points
 from . import rules as _rules
+from .ta.momentum import momentum_checks
 
 TF_SEC = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
 SWING_PARAMS = {"15m": (2, 2, 0.6), "1h": (3, 3, 0.75), "4h": (3, 3, 0.75), "1d": (2, 2, 0.75), "1w": (2, 2, 0.75)}
@@ -359,6 +360,13 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
         tags.append("bos")
     if any(c["type"] == "sr" for c in poi["conf"]) and "sr" not in tags:
         tags.append("sr")
+    mom = momentum_checks(tfs, direction, now_price, now_ts, "bos" in tags) if kind != "iran" else None
+    if mom and mom.get("vwap") is not None:
+        mom["vwap"] = round(mom["vwap"], price_decimals(symbol, now_price))
+    if mom:
+        ok = [n for k, n in (("mom3", "بازده ۳ روزه"), ("mom14", "بازده ۱۴ روزه"), ("vwap_side", "سمت VWAP هفتگی"))
+              if (mom.get(k) or 0) > 0] + (["شکست ساختار"] if mom["bos"] else [])
+        reasons.insert(len(reasons) - 1, f"هم‌جهتی مومنتوم {mom['count']}/4" + (f" ({'، '.join(ok)})" if ok else ""))
     dec = price_decimals(symbol, now_price)
     rd = lambda x: round(float(x), dec)  # noqa: E731
     inval = (f"بسته شدن کندل {TF_FA[entry_tf]} {'زیر' if sgn>0 else 'بالای'} {rd(sl)} یا "
@@ -375,4 +383,5 @@ def build_setup(symbol: str, kind: str, tfs: dict, direction: str, style: str, l
         "technical": technical, "breakdown": breakdown, "decimals": dec,
         "technical_v2": technical_v2, "rr_points_v2": round(rr_pts, 1), "cost_r": round(c_r, 3),
         "atr_pct": round(atr_pct, 1) if atr_pct is not None else None,
+        "momentum": mom,
     })

@@ -7,7 +7,7 @@ import { RadarChart, lineChart } from "./chart.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const D = { report: null, journal: null, history: null, calendar: null, review: null, reviewHist: null, backtest: null, candles: {}, live: {}, liveSrc: null, fromCache: false };
+const D = { report: null, journal: null, history: null, calendar: null, review: null, reviewHist: null, backtest: null, learning: null, rulesLog: null, candles: {}, live: {}, liveSrc: null, fromCache: false };
 const UI = { tab: "dashboard", setupFilter: "all", wlFilter: "crypto", calFilter: "today", calImportant: true, irTab: "prices",
   chart: { symbol: "BTCUSDT", tf: "H1", setupId: null, mtf: false, show: { ema: true, zones: true, sr: true, structure: true } },
   rvWindow: "30d", rvDim: "type", jTab: "signals", btDim: "market", btPeriod: "oos", toolsTab: "size" };
@@ -33,7 +33,7 @@ async function getJSON(path) {
 }
 async function loadAll() {
   D.fromCache = false;
-  const files = { report: "data/report.json", journal: "data/journal.json", history: "data/history.json", calendar: "data/calendar.json", review: "data/review.json", reviewHist: "data/review_history.json", backtest: "data/backtest.json" };
+  const files = { report: "data/report.json", journal: "data/journal.json", history: "data/history.json", calendar: "data/calendar.json", review: "data/review.json", reviewHist: "data/review_history.json", backtest: "data/backtest.json", learning: "data/learning.json", rulesLog: "data/rules_log.json" };
   await Promise.all(Object.entries(files).map(async ([k, p]) => { try { D[k] = await getJSON(p); } catch (e) { console.warn(e); } }));
   D.candles = {};
   $("#offlineBanner").classList.toggle("hidden", !(D.fromCache || !navigator.onLine));
@@ -126,11 +126,22 @@ function px(v, s) {  // price formatter that knows Iranian (toman) assets
   if (isIran(s?.symbol || "")) return `<span class="num">${fmtToman(v)}</span>`;
   return `<span class="num">${fmt(v, s?.decimals ?? 2)}</span>`;
 }
+function segLabel(k) {
+  const [kind, a, b] = String(k).split(":");
+  if (kind === "type") return `${MARKET_FA[a] || a} · ${STYLE_FA[b] || b}`;
+  if (kind === "sym") return symLabel(a);
+  if (kind === "tag") return ZONE_FA[a] || a;
+  return ZONE_FA[k] || k;
+}
+const faDate = (ts, o = { year: "numeric", month: "short" }) => digits(new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-latn", { timeZone: "Asia/Tehran", ...o }).format(new Date(ts * 1000)));
 const pctTxt = (n, dec = 2) => (n === null || n === undefined ? "—" : digits((n > 0 ? "+" : "") + Number(n).toFixed(dec) + "%"));
 
 function setupCard(s, compact = false) {
   const trig = s.entry_mode === "confirm" && s.trigger_state === "waiting" ? ["در انتظار تأیید", ""] : (TRIG_FA[s.trigger_state] || null);
-  const adj = s.adjustment && s.adjustment.total ? s.adjustment : null;
+  const adjSrc = s.learning || s.adjustment;
+  const adj = adjSrc && adjSrc.total ? adjSrc : null;
+  const plan = s.exit_plan;
+  const tpP = s.tp1_price || s.tp_partial;
   const bd = Object.entries(s.breakdown || {}).map(([k, v]) => bar(BREAK_FA[k] || k, v, BREAK_MAX[k] || 10)).join("");
   const fb = Object.entries(s.fund_breakdown || {}).filter(([, v]) => v).map(([k, v]) => kv(FUND_FA[k] || k, `<b class="down num">${digits(v)}</b>`)).join("");
   const lockNow = s.news_lock?.locked_now;
@@ -139,7 +150,7 @@ function setupCard(s, compact = false) {
   const ir = isIran(s.symbol);
   const conf = s.entry_mode === "confirm";
   const flags = [];
-  if (conf && (s.status || "pending") === "pending") flags.push(`<div class="flag">${icon("info", "sm")}<span>ورود تأییدی (قوانین v3): صبر کنید قیمت ناحیه را لمس کند و یک کندل M15 ${s.direction === "long" ? "بالای" : "زیر"} لبه ناحیه بسته شود؛ ورود در قیمت بسته شدن. اگر قبل از آن حد ضرر خورد، ستاپ باطل است.</span></div>`);
+  if (conf && (s.status || "pending") === "pending") flags.push(`<div class="flag">${icon("info", "sm")}<span>ورود تأییدی: صبر کنید قیمت ناحیه را لمس کند و یک کندل M15 ${s.direction === "long" ? "بالای" : "زیر"} لبه ناحیه بسته شود؛ ورود در قیمت بسته شدن. اگر قبل از آن حد ضرر خورد، ستاپ باطل است.</span></div>`);
   if (lockNow) flags.push(`<div class="flag">${icon("lock", "sm")}<span>قفل خبری فعال است — تا پایان پنجره خبر وارد نشوید.</span></div>`);
   (s.correlation || []).forEach((c) => flags.push(`<div class="flag">${icon("layers", "sm")}<span>${isoNums(digits(esc(c)))}</span></div>`));
   return `<article class="card setup" data-id="${esc(s.id)}">
@@ -155,8 +166,10 @@ function setupCard(s, compact = false) {
     : conf ? `<div class="wide"><div><div class="k">ناحیه ورود</div><div class="v">${px(s.entry_low, s)} – ${px(s.entry_high, s)}</div></div><div style="text-align:left"><div class="k">${s.fill_price ? "ورود تأییدشده" : s.direction === "long" ? "تأیید: بسته شدن بالای" : "تأیید: بسته شدن زیر"}</div><div class="v">${px(s.fill_price || s.confirm_level, s)}</div></div></div>`
     : `<div class="wide"><div><div class="k">ناحیه ورود</div><div class="v">${px(s.entry_low, s)} – ${px(s.entry_high, s)}</div></div><div style="text-align:left"><div class="k">لیمیت</div><div class="v">${px(s.entry, s)}</div></div></div>`}
     <div><div class="k">حد ضرر</div><div class="v sl">${px(s.sl, s)}</div></div>
-    <div><div class="k">TP1 · ${digits(Number(s.rr_tp1).toFixed(1))}R</div><div class="v tp">${px(s.tp1, s)}</div></div>
-    <div><div class="k">TP2 · ${digits(Number(s.rr_tp2).toFixed(1))}R</div><div class="v tp">${px(s.tp2, s)}</div></div>
+    ${plan && tpP ? `<div><div class="k">TP1 · ${digits(plan.tp1_r)}R · ⅓</div><div class="v tp">${px(tpP, s)}</div></div>
+    <div><div class="k">هدف نهایی · ${digits(Number(s.rr_tp2).toFixed(1))}R</div><div class="v tp">${px(s.tp2, s)}</div></div>`
+    : `<div><div class="k">TP1 · ${digits(Number(s.rr_tp1).toFixed(1))}R</div><div class="v tp">${px(s.tp1, s)}</div></div>
+    <div><div class="k">TP2 · ${digits(Number(s.rr_tp2).toFixed(1))}R</div><div class="v tp">${px(s.tp2, s)}</div></div>`}
   </div>
   ${flags.length ? `<div class="flags">${flags.join("")}</div>` : ""}
   ${compact ? "" : `
@@ -170,7 +183,9 @@ function setupCard(s, compact = false) {
     <div class="bars" style="margin-bottom:8px">${bd}</div>
     <div class="kv"><span>فاندامنتال</span><b class="num">${digits(s.fundamental)} / ${digits(25)}</b></div>
     ${fb || `<div class="muted xs" style="padding:4px 0">بدون کسر امتیاز فاندامنتال</div>`}
-    ${adj ? kv("تنظیم خودکار (بازبینی)", `<b class="num ${cls(adj.total)}">${digits((adj.total > 0 ? "+" : "") + adj.total)}</b>`) + `<div class="muted xs">${Object.entries(adj.parts).map(([k, v]) => `${ZONE_FA[k] || k}: ${digits((v > 0 ? "+" : "") + v)}`).join(" · ")}</div>` : ""}
+    ${adj ? kv("یادگیری خودکار", `<b class="num ${cls(adj.total)}">${digits((adj.total > 0 ? "+" : "") + adj.total)}</b>`) + `<div class="muted xs">${Object.entries(adj.parts).map(([k, v]) => `${segLabel(k)}: ${digits((v > 0 ? "+" : "") + v)}`).join(" · ")}</div>` : ""}
+    ${plan ? kv("برنامه معامله", `<span class="small" style="text-align:left">⅓ در TP1 (${digits(plan.tp1_r)}R)، سپس حد ضرر به ورود؛ ⅔ تا هدف نهایی</span>`) : ""}
+    ${s.momentum && s.kind === "crypto" ? kv("هم‌جهتی مومنتوم", `<span class="num">${digits(s.momentum.count)} / ${digits(4)}</span>`) : ""}
     ${s.cost_r != null ? kv("هزینه تخمینی معامله", `<span class="num">${digits(Number(s.cost_r).toFixed(2))}R</span>`) : ""}
     ${kv("ابطال", `<span class="small" style="text-align:left">${isoNums(digits(esc(s.invalidation)))}</span>`)}
     ${kv("ایجاد", tehDateTime(s.created_ts))}${kv(conf ? "انقضای انتظار تأیید" : "انقضای لیمیت", tehDateTime(s.expires_ts))}
@@ -178,7 +193,7 @@ function setupCard(s, compact = false) {
     ${s.result_r !== null && s.result_r !== undefined ? kv("نتیجه", `<b class="${cls(s.result_r)}">${fmtR(s.result_r)}</b>`) : ""}`)}
   <div class="foot"><button class="btn sm grow" data-open-chart="${esc(s.symbol)}" data-setup="${esc(s.id)}">${icon("chart", "sm")} چارت</button>
     <button class="btn sm grow" data-mtf="${esc(s.symbol)}" data-setup="${esc(s.id)}">${icon("layers", "sm")} چند تایم‌فریم</button>
-    <button class="btn sm ghost" data-calc='${esc(JSON.stringify({ symbol: s.symbol, entry: s.entry, sl: s.sl, tp: s.tp1 }))}' aria-label="محاسبه حجم">${icon("calc", "sm")}</button></div>`}
+    <button class="btn sm ghost" data-calc='${esc(JSON.stringify({ symbol: s.symbol, entry: s.entry, sl: s.sl, tp: plan ? s.tp2 : s.tp1 }))}' aria-label="محاسبه حجم">${icon("calc", "sm")}</button></div>`}
 </article>`;
 }
 function bar(label, v, max, suffix = "") {
@@ -295,11 +310,12 @@ function renderSetups(el) {
   ${r.forex_closed && f !== "crypto" && f !== "iran" ? `<div class="note" style="margin-top:12px">${icon("info", "sm")}<span>بازار فارکس و طلا تعطیل است؛ ستاپ‌های این بازار پس از بازگشایی (دوشنبه ۰۱:۳۰ بامداد تهران) صادر می‌شوند.</span></div>` : ""}
   ${sec("ستاپ‌های معتبر", { count: list.length })}
   ${list.length ? `<div class="stack">${list.map((s) => setupCard(s)).join("")}</div>` : empty("🧘", "ستاپ معتبری در این دسته نیست", "گزارش بعدی ساعت " + tehTime(r.next_run) + " منتشر می‌شود.")}
-  ${sec("زیر نظر", { count: near.length, sub: "زیر آستانه یا ردشده توسط قوانین v3 · معامله نکنید" })}
+  ${sec("زیر نظر", { count: near.length, sub: `زیر آستانه یا ردشده توسط قوانین ${esc(r.rules_version || "")} · معامله نکنید` })}
   ${near.length ? `<div class="card tight">${near.map((s) => `<div class="li tap" data-open-chart="${s.symbol}">
      ${scoreRing(s.score, 36)}<div class="grow"><div class="bold">${symLabel(s.symbol)}</div><div class="muted xs">${STYLE_FA[s.style]} · ${ZONE_FA[s.zone_type] || ""} ${s.zone_tf || ""} · ${px(s.entry_low, s)}–${px(s.entry_high, s)}</div>
      ${(s.blocked || []).length ? `<div class="xs muted" style="margin-top:4px">${isoNums(digits(esc(s.blocked[0])))}</div>` : ""}</div>
      <div class="end">${dirChip(s.direction)}<div class="muted xs num" style="margin-top:4px">R:R ${digits(Number(s.rr).toFixed(1))}</div></div></div>`).join("")}</div>` : `<div class="card empty" style="padding:18px">موردی نیست.</div>`}
+  ${shadowSection(r, kindOk)}
   ${closed.length ? `${sec("اخیراً بسته‌شده", { count: closed.length, sub: "۴۸ ساعت اخیر" })}
   <div class="card tight">${closed.map((s) => `<div class="li tap" data-open-chart="${s.symbol}" data-setup="${esc(s.id)}"><div class="grow"><div class="bold">${symLabel(s.symbol)} <span class="xs muted">${STYLE_FA[s.style] || s.style}</span></div><div class="xs muted">${s.closed_at ? tehDateTime(s.closed_at) : ""}</div></div><div class="end">${statusChip(s.status)}${s.result_r != null ? `<div class="xs bold ${cls(s.result_r)}" style="margin-top:4px">${fmtR(s.result_r)}</div>` : ""}</div></div>`).join("")}</div>` : ""}
   ${sec("بایاس نمادها")}
@@ -764,13 +780,8 @@ function renderReview(el) {
     ${kv("بایاس", `<span class="num">${Object.entries(w.bias_by_tf || {}).map(([k, v]) => `${k}: ${v.accuracy != null ? digits(v.accuracy) + "%" : "—"}`).join(" · ") || "—"}</span>`)}
     ${kv("نگه‌داشتن سطوح", `<span class="num">${w.levels?.accuracy != null ? digits(w.levels.accuracy) + "% (" + digits(w.levels.n) + ")" : "—"}</span>`)}</div>
   </div>
-  ${sec("تنظیم خودکار امتیاز", { sub: "شفاف و محدود" })}
-  <div class="card">
-    <div class="muted xs" style="margin-bottom:8px">بر اساس میانگین R ستاپ‌های بسته‌شده هر دسته در ${digits(rule.window_days || 30)} روز اخیر: ${digits(rule.points_per_r || 8)} امتیاز به ازای هر ۱R، با حداقل ${digits(rule.min_samples || 10)} نمونه، حداکثر ±${digits(rule.cap || 10)}. تا رسیدن به این تعداد، اگر بک‌تست حداقل ${digits(rule.backtest_min || 30)} نمونه داشته باشد، تنظیم با وزن ${digits(rule.backtest_weight ?? 0.5)} از بک‌تست «بذرگذاری» می‌شود.</div>
-    <div class="table-wrap"><table class="t"><thead><tr><th>دسته</th><th class="n">نمونه زنده</th><th class="n">برد</th><th class="n">میانگین R</th><th class="n">تنظیم</th></tr></thead><tbody>
-    ${Object.entries(rv.adjustments || {}).map(([k, a]) => `<tr><td class="bold">${ZONE_FA[k] || k}</td><td class="n num">${digits(a.resolved)}</td><td class="n num">${a.win_rate != null ? digits(a.win_rate) + "%" : "—"}</td><td class="n num ${cls(a.avg_r)}">${fmtR(a.avg_r)}</td><td class="n">${a.active ? `<b class="num ${cls(a.points)}">${digits((a.points > 0 ? "+" : "") + a.points)}</b> ${a.source === "backtest" ? chip("بک‌تست", "accent") : chip("زنده", "ghost")}` : `<span class="muted xs">غیرفعال</span>`}</td></tr>`).join("")}
-    </tbody></table></div>
-  </div>
+  ${sec("یادگیری خودکار", { sub: "بیزی · محدود" })}
+  ${learningCard()}
   ${hist.length ? `${sec("روزهای گذشته")}<div class="card tight"><div class="table-wrap"><table class="t"><thead><tr><th>تاریخ</th><th class="n">ستاپ</th><th class="n">فعال</th><th class="n">TP</th><th class="n">SL</th><th class="n">بایاس H4</th><th class="n">سطوح</th></tr></thead><tbody>
     ${hist.map((d) => `<tr><td class="num">${digits(d.date.slice(5))}</td><td class="n num">${digits(d.setups)}</td><td class="n num">${digits(d.triggered)}</td><td class="n num up">${digits(d.tp)}</td><td class="n num down">${digits(d.sl)}</td><td class="n num">${d.bias_accuracy?.H4 != null ? digits(d.bias_accuracy.H4) + "%" : "—"}</td><td class="n num">${d.level_hold != null ? digits(d.level_hold) + "%" : "—"}</td></tr>`).join("")}
   </tbody></table></div></div>` : ""}
@@ -790,7 +801,7 @@ function renderBacktest(el) {
     <div class="date">بک‌تست قوانین ${esc(b.rules_version || "فعلی")} · ${digits(b.days)} روز · خالص از هزینه · اجرا ${tehDateTime(b.generated)}</div>
     <div class="mood" style="font-size:19px">${o.n ? `${digits(o.n)} معامله پرشده از ${digits(o.signals)} سیگنال` : "نتیجه‌ای ثبت نشد"}</div>
     <div class="glance">
-      <div><div class="k">نرخ برد</div><div class="v num">${o.win_rate != null ? digits(o.win_rate) + "%" : "—"}</div></div>
+      <div><div class="k">نرخ برد (TP1)</div><div class="v num">${(o.tp1_rate ?? o.win_rate) != null ? digits(o.tp1_rate ?? o.win_rate) + "%" : "—"}</div>${o.tp2_rate != null ? `<div class="xs muted">هدف نهایی ${digits(o.tp2_rate)}%</div>` : ""}</div>
       <div><div class="k">میانگین R</div><div class="v num ${cls(o.avg_r)}">${o.avg_r != null ? digits((o.avg_r > 0 ? "+" : "") + o.avg_r.toFixed(2)) : "—"}</div></div>
       <div><div class="k">انتظار/سیگنال</div><div class="v num ${cls(o.expectancy_r)}">${o.expectancy_r != null ? digits((o.expectancy_r > 0 ? "+" : "") + o.expectancy_r.toFixed(2)) + "R" : "—"}</div></div>
     </div>
@@ -800,8 +811,12 @@ function renderBacktest(el) {
       <div><div class="k">نرخ پر شدن</div><div class="v num">${o.trigger_rate != null ? digits(o.trigger_rate) + "%" : "—"}</div></div>
     </div>
   </div>
+  ${b.win_rate_definition ? `<div class="note" style="margin-top:10px">${icon("info", "sm")}<span>${isoNums(digits(esc(b.win_rate_definition)))}</span></div>` : ""}
   ${b.compare ? btCompare(b) : ""}
-  ${sec("منحنی سرمایه (R)", { sub: "ستاپ‌های منتشرشده v3 · خالص" })}
+  ${b.frontier ? btFrontier(b) : ""}
+  ${(b.folds || []).length ? btFolds(b) : ""}
+  ${btShadow(b)}
+  ${sec("منحنی سرمایه (R)", { sub: `ستاپ‌های منتشرشده ${esc(b.rules_version || "")} · خالص` })}
   <div class="card">${(b.equity || []).length ? `<div id="btEq"></div>` : `<div class="empty">داده‌ای نیست.</div>`}</div>
   ${sec("تفکیک نتایج")}
   <div class="seg" id="btSeg" style="margin-bottom:8px">${Object.entries(BT_DIM).map(([k, [n]]) => `<button data-k="${k}" class="${UI.btDim === k ? "on" : ""}">${n}</button>`).join("")}</div>
@@ -812,26 +827,101 @@ function renderBacktest(el) {
   <div class="card exp-card">${exp("<span>فرض‌های بک‌تست</span>", `<ul class="reasons">${(b.assumptions?.notes || []).map((n) => `<li>${isoNums(digits(esc(n)))}</li>`).join("")}</ul>`, true)}
   ${exp("<span>پوشش هر نماد</span>", Object.entries(b.coverage || {}).map(([k, v]) => kv(symLabel(k), `<span class="xs">${isoNums(digits(esc(v)))}</span>`)).join(""))}
   ${exp("<span>ستاپ‌های نزدیک (برای مقایسه)</span>", `${kv("تعداد پرشده", digits(b.overall_near?.n ?? 0))}${kv("نرخ برد", b.overall_near?.win_rate != null ? digits(b.overall_near.win_rate) + "%" : "—")}${kv("میانگین R", fmtR(b.overall_near?.avg_r))}`)}</div>
-  <div class="note" style="margin-top:12px">${icon("info", "sm")}<span>آمار بک‌تست، تا زمانی که نمونه زنده کافی جمع نشده، با برچسب «بک‌تست» در تنظیم امتیاز بازبینی استفاده می‌شود (سقف ±۱۰). نتایج گذشته تضمین آینده نیست.</span></div>`;
+  ${sec("یادگیری و تاریخچه قوانین")}
+  <div class="card exp-card">${exp("<span>یادگیری خودکار چطور کار می‌کند؟</span>", learningExplain())}
+  ${exp(`<span>تاریخچه تغییر قوانین</span>${chip(digits((D.rulesLog?.entries || []).length), "ghost")}`, rulesLogList())}</div>
+  <div class="note" style="margin-top:12px">${icon("info", "sm")}<span>بک‌تست هر جمعه و اول هر ماه دوباره اجرا می‌شود و پیش‌فرضِ یادگیری خودکار را به‌روز می‌کند. نتایج گذشته تضمین آینده نیست.</span></div>`;
   if ((b.equity || []).length) charts.push(lineChart($("#btEq"), b.equity.map(([t, v]) => ({ t, v })), { height: 200 }));
 }
 
-const BT_VAR = { v2_gross: "v2 خام", v2_net: "v2 خالص", v3_net: "v3 خالص" };
+const BT_VAR = { v3_net: "v3 خالص", v4_net: "v4 خالص" };
+const PLAN_FA = { half_struct: "½ در TP1 ساختاری (v3)", p07_33: "⅓ در ۰٫۷R، سپس سربه‌سر (v4)", p08_50: "½ در ۰٫۸R، سپس سربه‌سر", p10_50: "½ در ۱R، سپس سربه‌سر", be10: "سربه‌سر در ۱R، همه تا هدف نهایی", full_tp2: "همه تا هدف نهایی، بدون سربه‌سر" };
 const BT_PER = { oos: "خارج از نمونه", is: "داخل نمونه", all: "کل دوره" };
 function btCompare(b) {
   const per = UI.btPeriod in BT_PER ? UI.btPeriod : "oos";
   const c = b.compare;
   const oosFrom = b.split?.oos_from ? digits(new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-latn", { timeZone: "Asia/Tehran", year: "numeric", month: "long", day: "numeric" }).format(new Date(b.split.oos_from * 1000))) : "";
-  const row = (name, v) => `<tr><td class="${name === "v3_net" ? "bold" : ""}">${BT_VAR[name]}</td><td class="n num">${digits(v?.n ?? 0)}</td><td class="n num">${v?.win_rate != null ? digits(Math.round(v.win_rate)) + "%" : "—"}</td><td class="n num ${cls(v?.avg_r)}">${v?.avg_r != null ? digits((v.avg_r > 0 ? "+" : "") + v.avg_r.toFixed(2)) : "—"}</td><td class="n num">${v?.profit_factor != null ? digits(v.profit_factor) : "—"}</td><td class="n num">${v?.max_dd_r != null ? digits(Math.round(v.max_dd_r)) : "—"}</td></tr>`;
+  const row = (name, v) => `<tr><td class="${name === "v4_net" ? "bold" : ""}">${BT_VAR[name]}</td><td class="n num">${digits(v?.n ?? 0)}</td><td class="n num">${v?.win_rate != null ? digits(Math.round(v.win_rate)) + "%" : "—"}</td><td class="n num ${cls(v?.avg_r)}">${v?.avg_r != null ? digits((v.avg_r > 0 ? "+" : "") + v.avg_r.toFixed(2)) : "—"}</td><td class="n num">${v?.profit_factor != null ? digits(v.profit_factor) : "—"}</td><td class="n num">${v?.max_dd_r != null ? digits(Math.round(v.max_dd_r)) : "—"}</td></tr>`;
   const block = (m, label) => `<div class="muted xs bold" style="padding:10px 2px 4px">${label}</div>
     <table class="t"><thead><tr><th></th><th class="n">معامله</th><th class="n">برد</th><th class="n">R</th><th class="n">PF</th><th class="n">افت R</th></tr></thead><tbody>
     ${Object.keys(BT_VAR).map((k) => row(k, c[k]?.[per]?.[m])).join("")}</tbody></table>`;
   const notes = b.rule_notes || {};
-  return `${sec("قبل و بعد", { sub: "v2 → v3" })}
+  return `${sec("قبل و بعد", { sub: "v3 → v4" })}
   <div class="seg" id="btPer" style="margin-bottom:8px">${Object.entries(BT_PER).map(([k, n]) => `<button data-k="${k}" class="${per === k ? "on" : ""}">${n}</button>`).join("")}</div>
   <div class="card tight"><div class="table-wrap">${block("all", "همه بازارها")}${block("crypto", MARKET_FA.crypto)}${block("forex", MARKET_FA.forex)}${block("iran", MARKET_FA.iran)}</div>
-  <div class="muted xs" style="padding:8px 0 12px">خام = بدون هزینه، خالص = پس از کسر کارمزد/اسپرد/اسلیپیج. قوانین v3 فقط روی داده «داخل نمونه» (قبل از ${oosFrom}) انتخاب شدند؛ «خارج از نمونه» ${digits(b.split?.oos_days ?? 240)} روز اخیر است که در انتخاب دیده نشده. معامله = سیگنال‌های پرشده؛ R = میانگین R هر معامله؛ افت = بیشترین افت سرمایه.</div></div>
+  <div class="muted xs" style="padding:8px 0 12px">خام = بدون هزینه، خالص = پس از کسر کارمزد/اسپرد/اسلیپیج. قوانین v4 فقط روی داده «داخل نمونه» (قبل از ${oosFrom}) انتخاب شدند؛ «خارج از نمونه» ${digits(b.split?.oos_days ?? 240)} روز اخیر است که در انتخاب دیده نشده. معامله = سیگنال‌های پرشده؛ R = میانگین R هر معامله؛ افت = بیشترین افت سرمایه.</div></div>
   ${notes.adopted ? `<div class="card exp-card" style="margin-top:10px">${exp("<span>قوانین پذیرفته‌شده</span>", `<ul class="reasons">${notes.adopted.map((n) => `<li>${isoNums(digits(esc(n)))}</li>`).join("")}</ul>`)}${exp("<span>آزمایش‌شده و ردشده</span>", `<ul class="reasons">${(notes.rejected || []).map((n) => `<li>${isoNums(digits(esc(n)))}</li>`).join("")}</ul>`)}</div>` : ""}`;
+}
+
+function btFrontier(b) {
+  const per = UI.btPeriod in BT_PER ? UI.btPeriod : "oos";
+  const f = b.frontier, adopted = b.frontier_adopted;
+  const pc = (v) => (v != null ? digits(Math.round(v)) + "%" : "—");
+  const block = (m, label) => `<div class="muted xs bold" style="padding:10px 2px 4px">${label} · ${BT_PER[per]}</div>
+    <table class="t"><thead><tr><th>برنامه خروج</th><th class="n">معامله</th><th class="n">TP1</th><th class="n">هدف نهایی</th><th class="n">R</th><th class="n">PF</th></tr></thead><tbody>
+    ${Object.keys(PLAN_FA).filter((k) => f[k]).map((k) => { const v = f[k]?.[per]?.[m] || {};
+      return `<tr><td class="${k === adopted ? "bold" : ""}">${PLAN_FA[k]}${k === adopted ? " ✓" : ""}</td><td class="n num">${digits(v.n ?? 0)}</td><td class="n num">${pc(v.tp1_rate)}</td><td class="n num">${pc(v.tp2_rate)}</td><td class="n num ${cls(v.avg_r)}">${v.avg_r != null ? digits((v.avg_r > 0 ? "+" : "") + v.avg_r.toFixed(2)) : "—"}</td><td class="n num">${v.profit_factor != null ? digits(v.profit_factor) : "—"}</td></tr>`; }).join("")}</tbody></table>`;
+  return `${sec("گزینه‌های مدیریت معامله", { sub: "نرخ برد در برابر بازده" })}
+  <div class="card tight"><div class="table-wrap">${block("crypto", MARKET_FA.crypto)}${block("forex", MARKET_FA.forex)}</div>
+  <div class="muted xs" style="padding:8px 0 12px">همان معاملات v4 با برنامه‌های خروج مختلف بازپخش شده‌اند. «TP1» = درصد معاملاتی که پیش از حد ضرر به اولین هدف رسیدند (در برنامه‌های بدون بستن بخشی، رسیدن به ۱R). بستن زودتر و کوچک‌تر نرخ برد را بالا می‌برد ولی میانگین R را پایین می‌آورد؛ برنامه انتخاب‌شده (✓) بالاترین نرخ برد با انتظار سود مثبت در هر دو دوره بود. دوره را از دکمه‌های بالای «قبل و بعد» عوض کنید.</div></div>`;
+}
+function btFolds(b) {
+  const rows = b.folds.map((f) => { const a = f.all || {};
+    return `<tr><td class="num">${faDate(f.from)} – ${faDate(f.to)}</td><td class="n num">${digits(a.n ?? 0)}</td><td class="n num">${(a.tp1_rate ?? a.win_rate) != null ? digits(Math.round(a.tp1_rate ?? a.win_rate)) + "%" : "—"}</td><td class="n num ${cls(a.avg_r)}">${a.avg_r != null ? digits((a.avg_r > 0 ? "+" : "") + a.avg_r.toFixed(2)) : "—"}</td><td class="n num">${a.profit_factor != null ? digits(a.profit_factor) : "—"}</td></tr>`; }).join("");
+  return `<div class="card exp-card" style="margin-top:10px">${exp("<span>پایداری در زمان (۶ بازه)</span>", `<div class="table-wrap"><table class="t"><thead><tr><th>بازه</th><th class="n">معامله</th><th class="n">TP1</th><th class="n">R</th><th class="n">PF</th></tr></thead><tbody>${rows}</tbody></table></div><div class="muted xs" style="padding-top:6px">نتایج منتشرشده v4 در شش بازه زمانی مساوی. اگر چند بازه پشت سر هم منفی شوند، یادگیری خودکار وزن آن بخش را کم یا آن را خاموش می‌کند.</div>`)}</div>`;
+}
+function shadowSection(r, kindOk = () => true) {
+  const sh = r.shadow;
+  if (!sh) return "";
+  const open = (sh.open || []).filter(kindOk), recent = (sh.recent || []).filter(kindOk);
+  const st = sh.stats || {};
+  const line = (k) => { const v = st[k] || {}; return v.trades ? `${MARKET_FA[k]}: ${digits(v.trades)} معامله · برد ${digits(v.win_rate)}% · ${fmtR(v.avg_r)}` : `${MARKET_FA[k]}: هنوز معامله‌ای بسته نشده`; };
+  const promo = Object.values(sh.promotion || {});
+  const li = (s, done) => `<div class="li tap" data-open-chart="${s.symbol}"><div class="grow"><div class="bold">${symLabel(s.symbol)} <span class="xs muted">H4</span></div>
+    <div class="muted xs">ورود ${px(s.entry, s)} · حد ضرر ${px(s.trail_stop || s.sl, s)}${s.trail_stop ? " (متحرک)" : ""} · ${tehDateTime(s.created_ts)}</div></div>
+    <div class="end">${dirChip(s.direction)}${done ? `<div class="xs bold ${cls(s.result_r)}" style="margin-top:4px">${fmtR(s.result_r)}</div>` : `<div class="muted xs" style="margin-top:4px">${statusChip(s.status || "pending")}</div>`}</div></div>`;
+  return `${sec("آزمایشی (سایه)", { count: open.length, sub: "روند + پولبک H4 · منتشر نمی‌شود · معامله نکنید" })}
+  <div class="card tight">
+    <div class="note" style="margin:10px 12px">${icon("flask", "sm")}<span>این ستاپ (برگرفته از 2MAAOS، بدون گرید) فقط برای سنجش زنده پیگیری می‌شود. خروج با حد ضرر متحرک است و هدف ثابت ۱:۲ ندارد. ${promo.some((p) => p.ready) ? "<b>آماده ارتقا — نیاز به تأیید شما.</b>" : `ارتقا پس از حداقل ${digits(20)} معامله در ${digits(4)} هفته با انتظار مثبت.`}</span></div>
+    ${open.map((s) => li(s, false)).join("") || `<div class="muted xs" style="padding:4px 14px 10px">در حال حاضر موقعیت آزمایشی باز نیست.</div>`}
+    ${recent.length ? exp(`<span>نتایج اخیر آزمایشی</span>`, `<div class="muted xs" style="margin-bottom:6px">${line("crypto")}<br>${line("forex")}</div>${recent.map((s) => li(s, true)).join("")}`) : `<div class="muted xs" style="padding:0 14px 10px">${line("crypto")} · ${line("forex")}</div>`}
+  </div>`;
+}
+function btShadow(b) {
+  const t = b.shadow_trend; if (!t) return "";
+  const per = UI.btPeriod in BT_PER ? UI.btPeriod : "oos";
+  const row = (m) => { const v = t[per]?.[m] || {}; return `<tr><td class="bold">${MARKET_FA[m] || "همه"}</td><td class="n num">${digits(v.n ?? 0)}</td><td class="n num">${v.win_rate != null ? digits(Math.round(v.win_rate)) + "%" : "—"}</td><td class="n num ${cls(v.avg_r)}">${v.avg_r != null ? digits((v.avg_r > 0 ? "+" : "") + v.avg_r.toFixed(2)) : "—"}</td><td class="n num">${v.profit_factor != null ? digits(v.profit_factor) : "—"}</td><td class="n num">${v.max_dd_r != null ? digits(Math.round(v.max_dd_r)) : "—"}</td></tr>`; };
+  return `${sec("ستاپ آزمایشی (سایه)", { sub: "روند + پولبک H4" })}
+  <div class="card tight"><div class="table-wrap"><div class="muted xs bold" style="padding:10px 2px 4px">${BT_PER[per]}</div><table class="t"><thead><tr><th></th><th class="n">معامله</th><th class="n">برد</th><th class="n">R</th><th class="n">PF</th><th class="n">افت R</th></tr></thead><tbody>${row("crypto")}${row("forex")}</tbody></table></div>
+  <div class="muted xs" style="padding:8px 0 12px">${isoNums(digits(esc(t.note || "")))} سود در چند نماد متمرکز است و لبه هر معامله کم است؛ به همین دلیل فقط در حالت سایه اجرا می‌شود.</div></div>`;
+}
+function learningExplain() {
+  const p = D.learning?.params || {};
+  return `<ul class="reasons">
+    <li>برای هر نوع ستاپ (بازار · سبک)، هر نماد و هر نوع ناحیه، نرخ برد و میانگین R از معاملات زنده ${digits(p.window_days || 90)} روز اخیر با «پیش‌فرض» بک‌تست ترکیب می‌شود (وزن بک‌تست حداکثر معادل ${digits(p.prior_cap || 30)} معامله).</li>
+    <li>تا ${digits(p.min_live || 10)} معامله زنده، فقط تنظیم کوچک از بک‌تست (نصف وزن) اعمال می‌شود؛ بعد از آن نتیجه زنده غالب می‌شود.</li>
+    <li>تنظیم امتیاز: ${digits(p.points_per_r || 8)} امتیاز به ازای هر ۱R انتظار، حداکثر ±${digits(p.seg_cap || 6)} برای هر بخش و ±${digits(p.total_cap || 10)} برای هر ستاپ.</li>
+    <li>خاموشی خودکار: اگر یک نوع ستاپ یا نماد حداقل ${digits(p.min_live_off || 15)} معامله زنده داشته باشد و انتظار تخمینی حتی با یک انحراف معیار خوش‌بینانه منفی بماند، منتشر نمی‌شود (به‌صورت «زیر نظر» با دلیل). با بهبود نتایج خودکار روشن می‌شود.</li>
+    <li>هر خاموش/روشن شدن با تاریخ در «تاریخچه تغییر قوانین» ثبت می‌شود.</li></ul>`;
+}
+function rulesLogList() {
+  const es = [...(D.rulesLog?.entries || [])].reverse();
+  if (!es.length) return `<div class="muted xs">هنوز تغییری ثبت نشده است.</div>`;
+  return `<div class="stack">${es.map((e) => `<div class="lesson"><span class="b"></span><span><b class="num">${digits(e.date || "")}</b>${e.version ? " · " + esc(e.version) : ""} — ${isoNums(digits(esc(e.text || "")))}</span></div>`).join("")}</div>`;
+}
+function learningCard() {
+  const L = D.learning;
+  if (!L || !L.segments) return `<div class="card"><div class="muted xs">داده یادگیری هنوز ساخته نشده است (پس از اجرای بعدی تحلیل).</div></div>`;
+  const rows = Object.entries(L.segments).filter(([k]) => !k.startsWith("tag:")).sort((a, b) => (b[1].n_live - a[1].n_live) || a[0].localeCompare(b[0]));
+  const off = rows.filter(([, v]) => v.off);
+  return `<div class="card">
+    <div class="muted xs" style="margin-bottom:8px">نرخ برد و انتظار سود هر بخش = ترکیب نتایج زنده با پیش‌فرض بک‌تست. ${off.length ? `<b class="down">${digits(off.length)} بخش خاموش است.</b>` : "هیچ بخشی خاموش نیست."}</div>
+    <div class="table-wrap"><table class="t"><thead><tr><th>بخش</th><th class="n">زنده</th><th class="n">برد تخمینی</th><th class="n">انتظار</th><th class="n">تنظیم</th></tr></thead><tbody>
+    ${rows.map(([k, v]) => `<tr><td class="bold">${segLabel(k)}</td><td class="n num">${digits(v.n_live)}</td><td class="n num">${v.wr != null ? digits(Math.round(v.wr)) + "%" : "—"}</td><td class="n num ${cls(v.exp)}">${fmtR(v.exp)}</td><td class="n">${v.off ? chip("خاموش", "down") : v.points ? `<b class="num ${cls(v.points)}">${digits((v.points > 0 ? "+" : "") + v.points)}</b> ${v.source === "backtest" ? chip("بک‌تست", "accent") : chip("زنده", "ghost")}` : `<span class="muted xs">—</span>`}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${Object.values(L.promotion || {}).length ? `<div class="muted xs" style="margin-top:8px">${Object.values(L.promotion).map((p) => `${esc(p.label)}: ${digits(p.n_live)}/${digits(p.need_trades)} معامله آزمایشی · ${digits(Math.floor(p.days))}/${digits(p.need_days)} روز · ${p.ready ? "<b>آماده ارتقا (نیاز به تأیید)</b>" : "در حال سنجش"}`).join("<br>")}</div>` : ""}
+    ${exp("<span>جزئیات روش</span>", learningExplain())}
+  </div>`;
 }
 
 // ------------------------------------------------------------------ tools

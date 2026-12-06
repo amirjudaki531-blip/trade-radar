@@ -153,8 +153,8 @@ export const STATUS_FA = {
   invalid: ["باطل (حد ضرر قبل از تأیید)", "neutral"],
   no_data: ["بدون داده", "neutral"],
 };
-export const ZONE_FA = { ob: "اوردربلاک", fvg: "FVG", sd: "عرضه/تقاضا", sr: "حمایت/مقاومت", sweep: "جمع‌آوری نقدینگی", bos: "پولبک BOS" };
-export const STYLE_FA = { intraday: "روزانه", swing: "سوئینگ", scalp: "اسکالپ", daily: "سوئینگ روزانه" };
+export const ZONE_FA = { ob: "اوردربلاک", fvg: "FVG", sd: "عرضه/تقاضا", sr: "حمایت/مقاومت", sweep: "جمع‌آوری نقدینگی", bos: "پولبک BOS", trend: "روند + پولبک" };
+export const STYLE_FA = { trend: "روند + پولبک H4 (سایه)", intraday: "روزانه", swing: "سوئینگ", scalp: "اسکالپ", daily: "سوئینگ روزانه" };
 export const IR_FA = { IR_GERAM18: "طلای ۱۸", IR_SEKEE: "سکه امامی", IR_MESGHAL: "مثقال", IR_USD: "دلار آزاد" };
 export const isIran = (s) => String(s).startsWith("IR_");
 export const symLabel = (s) => (isIran(s) ? IR_FA[s] || s : s.endsWith("USDT") ? s.replace("USDT", "/USDT") : s.length === 6 ? s.slice(0, 3) + "/" + s.slice(3) : s);

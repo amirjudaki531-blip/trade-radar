@@ -24,6 +24,9 @@ from .ta.zones import asian_range
 from .tracker import simulate, journal, OPEN
 from . import review as rv
 from . import rules as rl
+from . import learning
+from . import trend_pullback as tp
+from .costs import cost_price as _cost_price
 
 log = logging.getLogger("engine")
 ROOT = Path(__file__).resolve().parent.parent
@@ -192,6 +195,15 @@ def analyze_symbol(symbol, kind, ctx, now_ts, fx_closed):
         if tf in tfs:
             chart["tf"][TF_FA[tf]] = _overlay(tfs[tf], n, dec)
 
+    # ---- v4 shadow setup: H4 trend pullback (2MAAOS-style), tracked but never published
+    if frames.get("4h") is not None and not stale:
+        try:
+            since = ctx.get("prev_run_ts") or now_ts - 16 * 3600
+            for sh in tp.recent_setups(frames["4h"], symbol, kind, meta["name"], dec,
+                                       _cost_price(symbol, kind, price), now_ts, since):
+                ctx.setdefault("shadow", []).append(sh)
+        except Exception as e:  # noqa: BLE001
+            log.exception("trend shadow %s failed: %r", symbol, e)
     cands = []
     if stale:
         summary["note"] = "بازار فارکس/طلا بسته است (تعطیلی آخر هفته) — ستاپی صادر نشد"
@@ -503,7 +515,8 @@ def analyze(skip_track=False):
         derivs[sym] = src.crypto_derivatives(sym)
     status["derivatives"] = any(d.get("funding") is not None for d in derivs.values())
 
-    ctx = {"calendar": cal, "fng": fng, "derivs": derivs, "dxy_total": dxy["total"] if dxy else None}
+    ctx = {"calendar": cal, "fng": fng, "derivs": derivs, "dxy_total": dxy["total"] if dxy else None,
+           "prev_run_ts": (load_json(DATA / "report.json", {}) or {}).get("generated")}
     summaries, cands = [], []
     for sym in list(CRYPTO) + list(FOREX):
         kind = "crypto" if sym in CRYPTO else "forex"
@@ -540,15 +553,27 @@ def analyze(skip_track=False):
         save_json(DATA / "review.json", review)
         save_json(DATA / "review_history.json",
                   rv.update_review_history(load_json(DATA / "review_history.json", {"days": []}), review))
-        for c in cands:
-            rv.apply_adjustment(c, review["adjustments"])
     except Exception as e:  # noqa: BLE001
         log.exception("review failed: %r", e)
         status["review"] = False
-    pub, near = select(cands)
-    correlation_warnings(pub)
     hist = load_json(DATA / "history.json", {"signals": []})
     sigs = hist["signals"]
+    # ---- v4 learning loop: Bayesian per-type / per-symbol estimates (live + backtest prior), bounded
+    # score adjustment and automatic switch-off; every switch is logged in rules_log.json
+    learn = None
+    try:
+        learn, changes = learning.update(sigs, load_json(DATA / "backtest.json", None), now_ts,
+                                         load_json(DATA / "learning.json", None))
+        save_json(DATA / "learning.json", learn)
+        if changes:
+            save_json(DATA / "rules_log.json", learning.append_log(load_json(DATA / "rules_log.json", None), changes))
+        for c in cands:
+            learning.apply(c, learn)
+    except Exception as e:  # noqa: BLE001
+        log.exception("learning failed: %r", e)
+        status["learning"] = False
+    pub, near = select(cands)
+    correlation_warnings(pub)
     final = []
     for s in pub:
         dup = next((h for h in sigs if h["symbol"] == s["symbol"] and h["direction"] == s["direction"]
@@ -569,6 +594,14 @@ def analyze(skip_track=False):
         s["status"] = "pending"
         sigs.append(s)
         final.append(s)
+    # v4 shadow trend-pullback setups: added to the history (tracked like real setups, flagged shadow)
+    for sh in ctx.get("shadow", []):
+        if any(h.get("shadow") and h["symbol"] == sh["symbol"] and (h["status"] in OPEN or h.get("signal_ts") == sh["signal_ts"])
+               for h in sigs):
+            continue          # one shadow position per symbol at a time (as the EA), no duplicates
+        sh["id"] = f"{sh['symbol']}-{datetime.fromtimestamp(sh['created_ts'], timezone.utc):%Y%m%d%H%M}-tr{sh['direction'][0]}"
+        sh["status"] = "pending"
+        sigs.append(sh)
     hist["signals"] = sigs
     new_pub = [f for f in final if not f.get("carried")]
     save_json(DATA / "predictions.json",
@@ -586,8 +619,12 @@ def analyze(skip_track=False):
              for f in final]
     # v2: setups that expired unfilled or reached TP1 before entry leave the active list
     final = [f for f in final if f.get("status") in OPEN]
-    open_sigs = [h for h in sigs if h["status"] in OPEN and h["id"] not in {f["id"] for f in final}]
-    recent_closed = sorted([h for h in sigs if h["status"] not in OPEN and (h.get("closed_at") or 0) >= now_ts - 2 * 86400],
+    open_sigs = [h for h in sigs if h["status"] in OPEN and h["id"] not in {f["id"] for f in final} and not h.get("shadow")]
+    shadow_open = [h for h in sigs if h.get("shadow") and h["status"] in OPEN]
+    shadow_done = [h for h in sigs if h.get("shadow") and h.get("status") in ("win", "loss", "be", "closed_time")
+                   and h.get("result_r") is not None]
+    recent_closed = sorted([h for h in sigs if h["status"] not in OPEN and not h.get("shadow")
+                            and (h.get("closed_at") or 0) >= now_ts - 2 * 86400],
                            key=lambda h: -(h.get("closed_at") or 0))[:12]
     corr = correlation_warnings(final + open_sigs, mutate=False)
 
@@ -600,7 +637,12 @@ def analyze(skip_track=False):
         "mood": market_mood(fng, dom, summaries, dxy["total"] if dxy else None),
         "setups": final, "open_signals": open_sigs, "near": near, "symbols": summaries,
         "high_impact_upcoming": upcoming, "iran": ir_section, "correlation": corr, "recent_closed": recent_closed,
-        "version": 3, "rules_version": rl.RULES_VERSION, "rules": rl.describe(),
+        "version": 4, "rules_version": rl.RULES_VERSION, "rules": rl.describe(),
+        "shadow": {"open": shadow_open, "recent": sorted(shadow_done, key=lambda h: -(h.get("closed_at") or 0))[:8],
+                   "stats": {m: journal([{**h, "shadow": False} for h in shadow_done if h["kind"] == m])["overall"]
+                             for m in ("crypto", "forex")},
+                   "promotion": ((learn or {}).get("promotion") or {})},
+        "learning_off": [v["label"] for v in ((learn or {}).get("segments") or {}).values() if v.get("off")],
         "review_summary": {"date": review["yesterday"]["date"], "lessons": review["lessons"][:3]} if review else None, "sources": status,
         "stats": {"candidates": len(cands), "published": len(final), "runtime_s": round(time.time() - t_start, 1)},
         "thresholds": {"min_score": MIN_SCORE, "min_rr": MIN_RR, "by_market": {k: v["min_score"] for k, v in rl.RULES.items()}},
@@ -616,22 +658,25 @@ def analyze(skip_track=False):
 
 
 # ------------------------------------------------------------------ tracking
-def _track_frame(sym: str, cache: dict):
-    if sym in cache:
-        return cache[sym]
+def _track_frame(sym: str, cache: dict, tf: str = "15m"):
+    ckey = sym if tf == "15m" else f"{sym}@{tf}"
+    if ckey in cache:
+        return cache[ckey]
     df = None
     if sym in CRYPTO:
-        df, _ = src.crypto_candles(sym, "15m", 1000)
+        df, _ = src.crypto_candles(sym, tf, 1000)
     elif sym in FOREX:
-        fr = src.forex_candles(sym)
-        df = fr.get("15m") if fr else None
+        if f"_fx_{sym}" not in cache:
+            cache[f"_fx_{sym}"] = src.forex_candles(sym)
+        fr = cache[f"_fx_{sym}"]
+        df = fr.get(tf) if fr else None
     elif sym in IRAN:
         if "_iran_q" not in cache:
             cache["_iran_q"] = iran.live_quotes()[0] or {}
         key = IRAN[sym]["key"]
         h = iran.history(key)
         df = iran.with_live_bar(h, cache["_iran_q"].get(key), int(time.time()))
-    cache[sym] = df
+    cache[ckey] = df
     return df
 
 
@@ -643,7 +688,8 @@ def track_signals(hist: dict, now_ts: int):
     for s in hist["signals"]:
         if s.get("status") not in OPEN:
             continue
-        df = _track_frame(s["symbol"], cache)
+        # long-lived shadow trend trades are replayed on H1 (enough history for up to 30 days)
+        df = _track_frame(s["symbol"], cache, "1h" if s.get("style") == "trend" else "15m")
         if df is None:
             continue
         prev = s.get("status")
@@ -652,14 +698,14 @@ def track_signals(hist: dict, now_ts: int):
             changed += 1
         # zone-entry alert: price traded inside the entry zone since the last check while still pending
         since = s.get("last_checked") or s.get("sim_from_ts") or s["created_ts"]
-        if upd["status"] == "pending":
+        if upd["status"] == "pending" and not s.get("shadow"):
             seg = df[df["time"] >= since - 900]
             if len(seg) and bool(((seg["low"] <= s["entry_high"]) & (seg["high"] >= s["entry_low"])).any()):
                 events.append({"type": "zone", "signal": s})
         s.update(upd)
         s["last_checked"] = now_ts
         s["last_price"] = round(float(df["close"].iloc[-1]), s.get("decimals", 5))
-        if upd["status"] != prev:
+        if upd["status"] != prev and not s.get("shadow"):
             events.append({"type": upd["status"], "prev": prev, "signal": s})
     return changed, events
 
@@ -685,6 +731,11 @@ def track():
         rep["open_signals"] = [x for x in rep.get("open_signals", []) if x.get("status") in OPEN]
         rc = {x["id"]: x for x in rep.get("recent_closed", []) + moved}
         rep["recent_closed"] = sorted(rc.values(), key=lambda h: -(h.get("closed_at") or 0))[:12]
+        if rep.get("shadow"):
+            sh = [h for h in hist["signals"] if h.get("shadow")]
+            rep["shadow"]["open"] = [h for h in sh if h["status"] in OPEN]
+            rep["shadow"]["recent"] = sorted([h for h in sh if h["status"] in ("win", "loss", "be", "closed_time")],
+                                             key=lambda h: -(h.get("closed_at") or 0))[:8]
         rep["tracked_at"] = now_ts
         save_json(DATA / "report.json", rep)
     try:
